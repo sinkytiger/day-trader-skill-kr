@@ -4,6 +4,7 @@
     python krcommon/demo.py                        # trader-kr-demo/ 에 파일을 만들고 8단계를 돌린다
     python krcommon/demo.py --replays 2000         # 타임머신을 짧게
     python krcommon/demo.py --dir 다른폴더
+    python krcommon/demo.py --en                   # 단계마다 영어 요약 (English summaries)
 
 합성 종목 3개(SYN001~SYN003)의 1분봉과 합성 호가창·종목 상태를 만들고, 각 스킬의 스크립트를
 오프라인 옵션으로 차례로 부른다. Claude 가 스킬을 쓸 때 부르는 것과 같은 스크립트다. 실제 시세가
@@ -19,6 +20,7 @@ import random
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -154,8 +156,136 @@ def read(folder, name):
         return json.load(fh)
 
 
-def demo(folder, replays, show):
+# --en: 단계마다 영어 요약 몇 줄. 스크립트가 쓴 파일의 값만 옮기고 판단을 새로 만들지 않는다.
+EN_INTRO = ("Offline demo on three synthetic stocks (made-up prices, not market data). No network, no API keys. "
+            "Each step runs the script Claude runs for that skill. The scripts print Korean; the EN lines "
+            "summarize each step from the files it wrote.")
+EN_OUTRO = ("All eight steps and the one-card view ran. No order was sent. Orders exist only in /trader-kr-broker: "
+            "a Korea Investment & Securities paper account, after a risk-check PASS, your \"yes\" in chat and a "
+            "tool approval.")
+STOP_RULES_EN = {"or_mid": "opening-range midpoint", "or_low": "opening-range low"}
+REASONS_EN = {"target": "target", "stop": "stop", "flat": "flat-by time", "manual": "by hand"}
+
+
+def won(x):
+    return format(int(round(float(x))), ",")
+
+
+def pct(x, digits=1):
+    return "%.*f%%" % (digits, 100.0 * x)
+
+
+def en_wrap(text, width=100):
+    return textwrap.wrap(text, width, initial_indent="EN: ", subsequent_indent="    ",
+                         break_on_hyphens=False, break_long_words=False) or ["EN:"]
+
+
+def en_summary(folder, key):
+    """한 단계의 영어 요약 (문장 하나). key 는 scanner, entry, exit, timemachine, budget, risk, journal, lab, today."""
+    if key == "scanner":
+        w = read(folder, "watchlist.json")
+        hits = w["hits"]
+        text = "Scanner: %d of %d synthetic stocks closed a 5-minute bar above the %d-minute opening range by %s." % (
+            len(hits), w["scanned"], w["or_minutes"], w["as_of"][-5:])
+        for h in hits:
+            text += " %s at %s (range %s to %s)." % (h["symbol"], won(h["price"]), won(h["or_low"]), won(h["or_high"]))
+        return text + " A list of charts that match a rule, not a list of stocks to buy."
+    if key == "entry":
+        e = read(folder, "entry.json")
+        if e["status"] != "triggered":
+            return "Entry timer: no signal yet (status %s). No order was placed." % e["status"]
+        return ("Entry timer: signal at %s, %s. The %s bar closed above the range high %s. No order was placed."
+                % (e["time"], won(e["price"]), e["bar_start"], won(e["level"])))
+    if key == "exit":
+        p = read(folder, "plan.json")
+        return ("Exit plan, made before buying: stop %s (%s), target %s (%gR), out by %s win or lose. Risk %s won "
+                "a share; reward:risk %.2f, or %.2f after the %.3f%% commission and the %.2f%% sell tax."
+                % (won(p["stop"]), STOP_RULES_EN.get(p["stop_rule"], p["stop_rule"]), won(p["target"]),
+                   p["target_r"], p["flat_by"], won(p["risk_per_share"]), p["reward_risk"], p["reward_risk_net"],
+                   100 * p["commission_rate"], 100 * p["sell_tax_rate"]))
+    if key == "timemachine":
+        t = read(folder, "timemachine.json")
+        mc, hist = t["mc"], t["history"]
+        touched = mc["p_target"] + mc["p_stop"]
+        text = ("Time machine: the rest of the day (%d five-minute bars to %s) replayed %s times, each bar drawn "
+                "from the same time of day in the last %d sessions. Target first %s, stop first %s, neither %s. "
+                "Average R after costs %+.3f." % (mc["bars_left"], mc["until"], format(mc["replays"], ","),
+                                                  mc["pool_sessions"], pct(mc["p_target"]), pct(mc["p_stop"]),
+                                                  pct(mc["p_neither"]), mc["avg_R_net"]))
+        if touched:
+            text += (" At %gR the target has to come first in %s of the replays that touch either side to break "
+                     "even; here it is %s." % (mc["r_at_target"], pct(hist["break_even_share"], 0),
+                                               pct(mc["p_target"] / touched, 0)))
+        text += (" The same rule on the past %d sessions: %d signals, %d targets, %d stops."
+                 % (hist["sessions"], hist["triggered"], hist["target"], hist["stop"]))
+        return text
+    if key == "budget":
+        o = read(folder, "orders.json")["orders"][0]
+        cfg = read(folder, "config.json")
+        return ("Position size: %d shares (%s won at %s). The most one trade may lose is %s won, fees, tax and "
+                "the order book included; at the stop this one would lose about %s won. A proposal only: "
+                "nothing was sent." % (o["qty"], won(o["qty"] * o["plan"]["entry"]), won(o["plan"]["entry"]),
+                                       won(cfg["max_loss_per_trade_krw"]), won(o["plan"]["max_loss"])))
+    if key == "risk":
+        r = read(folder, os.path.join("state", "risk.json"))
+        cfg = read(folder, "config.json")
+        x = r["results"][0]
+        text = ("Risk check: %s. It checks the stock's status (exchange warnings, volatility interruptions, halts), "
+                "the entry window (%s to %s), the per-trade and daily limits and whether costs eat too much of "
+                "the risk. Loss at the stop %s won against a %s won limit."
+                % (x["verdict"], cfg["no_entries_before"], cfg["no_entries_after"], won(x["max_loss"]),
+                   won(cfg["max_loss_per_trade_krw"])))
+        return text + (" A PASS is not an order: a buy still needs your \"yes\" in chat and Claude Code's approval "
+                       "card, and only the paper-trading broker sends it.")
+    if key == "journal":
+        with open(os.path.join(folder, "trader-kr", "journal.jsonl"), encoding="utf-8") as fh:
+            j = json.loads([x for x in fh if x.strip()][-1])
+        return ("Journal: bought at %s (%s; the plan said %s), sold at %s at %s (%s). The report counts late "
+                "entries, stops not honored, missed flat-by times and what the costs took. One trade, won or lost, "
+                "says nothing about whether the rule is good."
+                % (won(j["entry_price"]), j["entry_time"], won(j["plan_entry"]), won(j["exit_price"]),
+                   j["exit_time"], REASONS_EN.get(j["reason"], j["reason"])))
+    if key == "lab":
+        L = read(folder, "lab.json")
+        o, s = L["oos"], L["settings"]
+        pos = sum(1 for r in L["table"] if (r["avg_R_net"] or 0) > 0)
+        sig = sum(1 for r in L["table"] if r["p_holm"] < 0.05)
+        text = ("Strategy lab: %d opening-range rules on %d stocks and %d sessions. Each round picks the best rule "
+                "on %d sessions and scores it on the next %d." % (L["rules"], len(L["symbols"]), L["sessions"],
+                                                                  s["train"], s["test"]))
+        if o["trades"]:
+            text += " Out of sample: %d trades, average R after costs %+.3f" % (o["trades"], o["avg_R_net"])
+            text += (" (95%% CI %+.3f to %+.3f)." % tuple(o["ci"])) if o["ci"] else "."
+        text += (" Over the whole period, rules with a positive average after costs: %d of %d; significant after the "
+                 "Holm correction: %d."
+                 % (pos, L["rules"], sig))
+        if pos == 0 and sig == 0:
+            text += " The prices are a seeded random walk, so this is the right answer: nothing is left after costs."
+        return text
+    if key == "today":
+        T = read(folder, "today.json")
+        cs = T["candidates"]
+        text = ("One card: the same data at %s, as when you ask Claude \"오늘 장 봐 줘\" (how does the market look "
+                "today?). %d candidate%s." % (T["now"][-8:-3], len(cs), "" if len(cs) == 1 else "s"))
+        for c in cs:
+            p, z, m = c.get("plan") or {}, c.get("size") or {}, c.get("sim") or {}
+            text += " %s %s" % (c["symbol"], c["verdict"])
+            if p and z:
+                text += ": %d shares, stop %s / target %s, out by %s" % (z["qty"], won(p["stop"]), won(p["target"]),
+                                                                        p["flat_by"])
+            if m.get("target_share") is not None:
+                text += "; of the replays that touched either side, %s hit the target first (break-even %s)" % (
+                    pct(m["target_share"], 0), pct(m["break_even"], 0))
+            text += "."
+        return text + " No order was sent."
+    raise ValueError(key)
+
+
+def demo(folder, replays, show, en=False):
     show("합성 자료로 8단계를 돌립니다. 실제 시세가 아니고, 네트워크와 실제 키를 쓰지 않습니다.")
+    if en:
+        for line in en_wrap(EN_INTRO):
+            show(line)
     show("폴더: %s" % os.path.abspath(folder))
     ch = prepare(folder)
     syn = ch["SYN001"]
@@ -166,23 +296,32 @@ def demo(folder, replays, show):
         show("== %d/8 %s (/%s) ==" % (n, title, skill))
         steps.append((n, title))
 
+    def gloss(key):
+        if en:
+            for line in en_wrap(en_summary(folder, key)):
+                show(line)
+
     step(1, "스캐너: 10:15 에 시가 범위를 넘은 종목", "trader-kr-scanner")
     run(folder, "trader-kr-scanner/scan.py", ["orb", "--offline", "bars", "--now", SIGNAL], show)
     hits = [h["symbol"] for h in read(folder, "watchlist.json")["hits"]]
     if "SYN001" not in hits:
         raise DemoError("스캐너가 SYN001 을 찾지 못했습니다 (%s)" % hits)
+    gloss("scanner")
 
     step(2, "진입 타이머: 신호 확인", "trader-kr-entry")
     run(folder, "trader-kr-entry/entry.py", ["check", "SYN001", "--offline", "bars", "--now", SIGNAL, "--write"], show)
+    gloss("entry")
 
     step(3, "청산 계획: 손절가, 목표가, 청산 시각", "trader-kr-exit")
     run(folder, "trader-kr-exit/exit.py", ["plan", "--no-network", "--now", NOW,
                                            "--prev-close", str(prev_close(syn)), "--write"], show)
     plan = read(folder, "plan.json")
+    gloss("exit")
 
     step(4, "타임머신: 남은 장을 %s번 다시 돌리기" % format(replays, ","), "trader-kr-timemachine")
     run(folder, "trader-kr-timemachine/timemachine.py", ["run", "--offline", "bars/SYN001.json", "--now", NOW,
                                                          "--replays", str(replays), "--write"], show)
+    gloss("timemachine")
 
     last = price_at(syn, BUY)
     krx.write_json(os.path.join(folder, "status.json"), status_doc(syn, last))
@@ -190,9 +329,11 @@ def demo(folder, replays, show):
     run(folder, "trader-kr-budget/size.py", ["--no-network", "--price", str(last), "--book", "book.json",
                                              "--now", NOW, "--write"], show)
     order = read(folder, "orders.json")["orders"][0]
+    gloss("budget")
 
     step(6, "위험 점검: 종목 상태, 시간, 한도", "trader-kr-risk")
     run(folder, "trader-kr-risk/check.py", ["--no-network", "--status", "status.json", "--now", NOW], show)
+    gloss("risk")
 
     step(7, "거래 일지: 산 것과 판 것을 계획과 비교", "trader-kr-journal")
     fill = liquidity.buy_cost(BOOK, int(order["qty"]))["avg"]
@@ -206,21 +347,27 @@ def demo(folder, replays, show):
     run(folder, "trader-kr-journal/journal.py", ["report"], show)
     show("(한 건이 %s 것은 규칙이 좋은지 나쁜지 말해 주지 않습니다. 4단계 타임머신과 8단계 실험실이 여러 거래일로 따집니다.)"
          % ("이긴" if price > fill else "진"))
+    gloss("journal")
 
     step(8, "전략 검증 실험실: 48개 규칙을 앞에서 고르고 뒤에서 확인", "trader-kr-lab")
     run(folder, "trader-kr-lab/lab.py", ["run", "--symbols", "SYN001,SYN002", "--offline", "bars", "--sessions", "62",
                                          "--train", "30", "--test", "10", "--min-trades", "10",
                                          "--now", "2026-10-29 08:00", "--write"], show)
+    gloss("lab")
 
     show("")
     show("== 한 번에: 같은 자료, 10:15:30 에 \"오늘 장 봐 줘\" (/trader-kr-today) ==")
     run(folder, "trader-kr-today/today.py", ["--offline", "bars", "--status", "status.json", "--now", NOW,
                                              "--replays", str(min(replays, 2000))], show)
+    gloss("today")
 
     show("")
     show("8단계와 한 번에 보기를 모두 돌렸습니다. 만든 파일: %s" % os.path.join(os.path.abspath(folder), "trader-kr"))
     show("주문은 보내지 않았습니다. 주문은 /trader-kr-broker 가 한국투자증권 모의투자 계좌로만, 세 겹 승인 뒤에 냅니다.")
     show("실제 시세로 돌리려면: python krcommon/keys.py toss, python krcommon/doctor.py 뒤에 Claude 에게 스킬을 부탁합니다.")
+    if en:
+        for line in en_wrap(EN_OUTRO):
+            show(line)
     return steps
 
 
@@ -229,13 +376,15 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="키 없이 합성 자료로 8단계를 돌려 본다 (네트워크 안 씀).")
     ap.add_argument("--dir", default="trader-kr-demo", help="데모 파일을 만들 폴더 (기본 trader-kr-demo)")
     ap.add_argument("--replays", type=int, default=10000, help="타임머신 재생 횟수 (기본 10,000)")
+    ap.add_argument("--en", action="store_true",
+                    help="단계마다 영어 요약을 붙인다 (English summary lines after each step)")
     a = ap.parse_args(argv)
 
     def show(text):
         print(text, flush=True)
 
     try:
-        demo(a.dir, a.replays, show)
+        demo(a.dir, a.replays, show, en=a.en)
     except DemoError as e:
         print("demo.py: %s" % e, file=sys.stderr)
         return 1

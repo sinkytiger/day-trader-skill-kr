@@ -1,30 +1,46 @@
 # day-trader-skill-kr
 
 [![tests](https://github.com/sinkytiger/day-trader-skill-kr/actions/workflows/tests.yml/badge.svg)](https://github.com/sinkytiger/day-trader-skill-kr/actions/workflows/tests.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-1F6B4A.svg)](LICENSE)
 
-국내 주식(코스피·코스닥) 단타용 Claude 스킬 17종. 차트를 스캔하고, 관심 종목의 새 공시와 임원·주요주주의 매매 보고와 분기 실적을 알려 주고, 진입 순간을
-알려 주고, 손절가와 목표가를 먼저 정하고, 남은 장을 10,000번 다시 돌려 보고, 최대 손실에 맞춰 수량을 정하고, 한도를
-넘는 주문을 막는다. 그리고
-실제 거래를 일지에 적어 계획을 지켰는지 재고, 여러 규칙을 앞 기간에서 골라 뒤 기간에서 확인해 비용을 내고도 남는
-규칙이 있는지 가린다. "오늘 장 봐 줘" 한마디면 지금 시각에 맞춰 이 단계들을 이어서 돌리고 한 장으로 보여 준다.
-장기 투자 전략도 2010년부터의 KRX 자료(상장폐지 종목 포함)로 시장을 그냥 들고 간 것과 비교하고, 한 회사의 사업보고서
-숫자를 그레이엄·버핏·린치의 기준으로 하나씩 재 본다.
+**한국어** | [English](README.en.md)
 
-[Jake Schincariol 의 day-trader-skill](https://github.com/Jakeschincariol/day-trader-skill) (MIT, 미국 주식 전용)을
-국내 시장 규칙과 토스증권 Open API 시세로 옮겼다. 계산은 파이썬이 하고 Claude 는 결정하지 않는다는 원본의 원칙은
-그대로다. 표준 라이브러리만 쓰고, 설치할 패키지가 없다.
+국내 주식(코스피·코스닥) 단타 한 건을 사기 전에 숫자로 따져 보는 Claude Code 스킬 17종이다. Claude 에게 "오늘 장 봐
+줘" 라고 하면 차트에서 신호를 찾고, 손절가와 목표가를 먼저 정하고, 남은 장을 10,000번 다시 돌려 보고, 최대 손실에
+맞춰 수량을 정하고, 한도를 넘는 거래는 BLOCK 한다. 계산은 파이썬이 하고 Claude 는 결정하지 않는다. 주문은
+한국투자증권 모의투자 계좌로만 내고, 사는 주문마다 세 겹 승인을 받는다. 파이썬 표준 라이브러리만 써서 따로 설치할 패키지가 없다.
 
-**주문은 한국투자증권 모의투자 계좌로만, 세 겹 승인 뒤에 낸다.** 주문을 내는 것은 `/trader-kr-broker` 하나이고,
-실전 계좌와 토스증권 주문 API 는 이 저장소의 어떤 스크립트도 부르지 않는다. 기본값은 보내지 않음이다. 토스증권
-계좌는 일지가 읽기만 한다 (보유 주식, 체결 내역).
+![키 없이 도는 데모: 합성 종목 3개로 8단계와 한 번에 보기를 돌린 실제 출력](docs/demo.ko.gif)
+
+**키 없이 돌려 보기.** 합성 종목 3개로 돌고, 네트워크와 키를 쓰지 않고, 몇 초면 끝난다.
+
+```bash
+git clone https://github.com/sinkytiger/day-trader-skill-kr.git && cd day-trader-skill-kr && python krcommon/demo.py
+```
+
+**Claude Code 에 설치.**
+
+```
+/plugin marketplace add sinkytiger/day-trader-skill-kr
+/plugin install day-trader-skill-kr@day-trader-skill-kr
+```
+
+**남는 규칙이 없으면 없다고 말한다.** 단타 실험실은 규칙을 앞 거래일에서 고르고 뒤 거래일에서 확인해, 비용을 내고도
+남는지만 본다. 2010년부터의 KRX 일별 자료(상장폐지 종목 포함)로 미리 적어 둔 장기 규칙 16가지를 시험했을 때, 여러 번
+시험한 것을 보정한 뒤에도 시가총액 비중대로 그냥 들고 가는 것보다 낫다고 말할 수 있는 규칙은 없었다 (배당을 뺀 가격
+수익률). 단타 규칙 시험은 토스증권 1분봉으로 해서, 자료 이용 조건 때문에 결과를 공개하지 않는다. 그 16가지 규칙은
+`/trader-kr-invest` 에 들어 있어 본인 KRX 키로 하나씩 같은 기준과 다시 견줘 볼 수 있다.
 
 > 교육과 도구일 뿐 투자 권유가 아니다 (not financial advice). 단타를 하는 사람 대부분은 돈을 잃는다.
 
+[Jake Schincariol 의 day-trader-skill](https://github.com/Jakeschincariol/day-trader-skill) (MIT, 미국 주식 전용)을
+국내 시장 규칙과 토스증권 Open API 시세로 옮겼다. 원본의 원칙은 그대로 지켰다. 주문을 내는 것은
+`/trader-kr-broker` 하나이고, 실전 계좌와 토스증권 주문 API 는 이 저장소의 어떤 스크립트도 부르지 않는다. 기본값은 보내지 않음이다. 토스증권 계좌는 일지가 읽기만 한다 (보유 주식, 체결 내역).
+
 ## 이렇게 보인다
 
-키 없이 도는 [데모](#키-없이-먼저-돌려-보기) (`python krcommon/demo.py`, 합성 종목이고 실제 시세가 아니다) 에서 10:15 에
-"오늘 장 봐 줘" 라고 한 결과다. 후보마다 신호, 손절·목표, 수량, PASS / BLOCK, 남은 장 재생을 한 덩어리로 보여 주고,
-주문은 내지 않는다.
+위 데모에서 10:15 에 "오늘 장 봐 줘" 라고 한 결과다 (합성 종목이고 실제 시세가 아니다). 후보마다 신호, 손절·목표,
+수량, PASS / BLOCK 을 한 덩어리로 보여 주고 (남은 장 재생은 통과한 앞 두 후보만), 주문은 내지 않는다.
 
 ```text
 오늘 장: 2026-10-28 (수) 10:15, 접속매매 중. 새 진입은 14:50 까지, 정리는 15:15.
@@ -41,15 +57,23 @@
 주문은 내지 않았습니다. 모의투자로 넣으려면 /trader-kr-broker (후보마다 yes), 직접 샀다면 가격·시각·수량을 알려 주면 일지에 적습니다.
 ```
 
+데모 8단계의 마지막인 실험실은 같은 합성 자료에서 48가지 규칙을 앞에서 고르고 뒤에서 확인한다. 합성 자료는 시드를
+고정한 무작위 걸음이라 남는 규칙이 없어야 맞고, 실험실도 그렇게 말한다.
+
+```text
+고른 규칙의 시험 기간 성적: 거래 36건, 비용 뺀 평균 R -0.518 (95% 구간 -0.883 ~ -0.137). 비용 뺀 기대값이 음수입니다.
+이 규칙들로는 남는 게 없습니다. 전 기간 48개 규칙 중 비용 뺀 평균 R 이 양수인 것 0개, 홀름 보정 뒤 유의한 것 0개.
+```
+
 ## 스킬 17종
 
 | 명령 | 이름 | 하는 일 |
 | --- | --- | --- |
-| `/trader-kr-today` | 오늘 장 한 번에 | 지금 시각에 맞춰 아래 스킬을 이어서 돌린다. 장중에는 후보마다 신호, 손절·목표, 수량, PASS / BLOCK, 재생을 한 덩어리로 |
+| `/trader-kr-today` | 오늘 장 한 번에 | 지금 시각에 맞춰 아래 스킬을 이어서 돌린다. 장중에는 후보마다 신호, 손절·목표, 수량, PASS / BLOCK 을 한 덩어리로, 통과한 앞 두 후보는 남은 장 재생까지 |
 | `/trader-kr-scanner` | 차트 스캐너 | 거래대금 상위 100 (또는 전 종목) 에서 시가 범위 돌파, 20일 신고가, 깃발, 과매도 반등을 찾는다 |
 | `/trader-kr-news` | 공시 알림 | 관심 종목(스캐너 결과, 계획, 일지의 열린 거래)에 새로 나온 DART 공시만 꼬리표와 함께 보여 준다. 잠정실적·유상증자·거래정지 같은 공시에는 ! 를 붙이고, 한 번 보여 준 것은 다시 보여 주지 않는다. `market` 은 시장 전체의 ! 공시, `read` 는 공시 원문 (생년월일·주소·전화번호는 가림) |
 | `/trader-kr-insider` | 임원·주요주주 보고 | 임원과 주요주주가 산 뒤에 내는 소유상황보고서와 사기 30일 전에 내는 거래계획보고서를 관심 종목이나 시장 전체에서 한 번씩 알리고, 원문에서 사유·결제일·수량·단가·계획 기간을 뽑는다. 장내 매매만 금액으로 더하고, 접수까지 걸린 평일을 보인다. 공개된 보고일 뿐 미공개 정보가 아니다 |
-| `/trader-kr-earnings` | 실적 요약 | DART 분기·반기·사업보고서로 분기마다 매출, 영업이익, 순이익, EPS 를 전년 같은 분기와 견준다. 4분기는 사업보고서에서 3분기 누적을 뺀 계산값으로 표시하고, 일회성 이익, 정기보고서보다 새 잠정실적, 다음 보고서의 법정 기한을 알려 준다 |
+| `/trader-kr-earnings` | 실적 요약 | DART 분기·반기·사업보고서로 분기마다 매출, 영업이익, 순이익, EPS 를 전년 같은 분기와 견준다. 4분기는 사업보고서에서 3분기 누적을 뺀 계산값으로 표시하고, 순이익이 영업이익보다 큰 분기(일회성 이익일 수 있음), 정기보고서보다 새 잠정실적, 다음 보고서의 법정 기한을 알려 준다 |
 | `/trader-kr-entry` | 진입 타이머 | 5분봉이 시가 범위 고가 위에서 끝나는 순간을 알려 준다 |
 | `/trader-kr-exit` | 청산 계획 | 사기 전에 손절가와 목표가를 호가 단위로 정하고 비용 뺀 손익비를 보여 준다 |
 | `/trader-kr-alerts` | 가격 알림 | 계획의 손절가, 목표가, 정리 시각 알림을 한 번에 만들고, 지정한 가격, 기준가 대비 % 움직임, 시각, 개장을 한 번씩 알린다. 장 시간은 토스증권 장 운영 정보, 시세는 토스증권 현재가. 알림은 정보이고 주문은 `/trader-kr-broker` 만 낸다 |
@@ -57,10 +81,10 @@
 | `/trader-kr-timemachine` | 타임머신 | 지난 60 거래일 5분봉으로 남은 장을 10,000번 재생하고 같은 규칙을 지난 거래일에 다시 적용한다 |
 | `/trader-kr-budget` | 수량 계산 | 수수료와 매도 거래세까지 넣은 최대 손실에 맞춰 몇 주 살지 정한다 |
 | `/trader-kr-risk` | 위험 점검 | 투자경고·VI·거래정지 종목, 시간 밖 진입, 한도 초과, 비용에 비해 작은 위험을 PASS / BLOCK 으로 가른다 |
-| `/trader-kr-broker` | 주문 실행 | 한국투자증권 모의투자로만, 위험 점검 PASS, 채팅의 "네", 도구 승인 카드를 모두 지난 주문을 낸다. 체결되면 목표가 지정가를 걸고, watch 가 손절가와 청산 시각을 지킨다 |
+| `/trader-kr-broker` | 주문 실행 | 한국투자증권 모의투자로만 낸다. 사는 주문은 위험 점검 PASS, 채팅의 "네", 도구 승인 카드를 모두 지나야 한다. 체결되면 목표가 지정가를 걸고, watch 가 손절가와 청산 시각을 지킨다 |
 | `/trader-kr-journal` | 거래 일지 | 실제 진입·청산을 적고 늦은 진입, 손절 어김, 청산 시각 어김, 낸 비용을 숫자로 보여 준다. 토스증권에서 산 것은 계좌의 체결 내역을 읽어 적고, 보유 주식이 손절가에서 얼마나 떨어져 있는지 보여 준다 (읽기만) |
 | `/trader-kr-lab` | 전략 검증 실험실 | 48가지 규칙을 앞 120 거래일에서 고르고 뒤 20 거래일에서 확인한다. 우연을 홀름 보정으로 걸러 낸다. 규칙 하나를 잠그고 그 뒤 거래일에만 적용하는 미래 검증도 한다 |
-| `/trader-kr-invest` | 장기 투자 실험실 | 모멘텀, 저변동성, 소형, 52주 고가, 추세 타이밍 등 월 리밸런싱 전략 16가지를 2010년부터의 KRX 일별매매정보(상장폐지 종목 포함)로 시험해, 시가총액 상위 300 을 시가총액 비중대로 들고 가는 기준과 비용 뒤 초과수익으로 비교한다. `value.py` 는 저PBR, 저PER, 고배당, 대가 점검표 등 가치 규칙 8가지, F-score·매출총이익/자산 규칙 4가지, 시가총액가중에서 위험 신호(발생액·순발행·적자) 종목을 빼는 규칙 5가지를 그때 접수된 DART 사업보고서와 배당을 넣은 수익률로, 해마다 4월 말에 바꿔 시험한다. `value.py forward` 는 규칙을 지금 잠그고 앞으로의 달만 채점한다. 지금 살 종목은 내지 않는다 |
+| `/trader-kr-invest` | 장기 투자 실험실 | 모멘텀, 저변동성, 소형, 52주 고가, 추세 타이밍 등 매달 또는 분기마다 종목을 바꾸는 전략 16가지를 2010년부터의 KRX 일별매매정보(상장폐지 종목 포함)로 시험해, 시가총액 상위 300 을 시가총액 비중대로 들고 가는 기준과 비용 뒤 초과수익으로 비교한다. `value.py` 는 저PBR, 저PER, 고배당, 대가 점검표 등 가치 규칙 8가지, F-score·매출총이익/자산 규칙 4가지, 시가총액가중에서 위험 신호(발생액·순발행·적자) 종목을 빼는 규칙 5가지를 그때 접수된 DART 사업보고서와 배당을 넣은 수익률로, 해마다 4월 말에 바꿔 시험한다. `value.py forward` 는 규칙을 지금 잠그고 앞으로의 달만 채점한다. 지금 살 종목은 내지 않는다 |
 | `/trader-kr-masters` | 투자 대가 점검표 | 한 회사의 DART 사업보고서 숫자(2015년~)와 KRX 시가총액으로 그레이엄 8개, 버핏 7개, 린치 6개 기준을 재고 기준마다 숫자와 충족 여부를 보여 준다. 산 이유(논지)를 근거·위험·촉매로 적어 두고 새 사업보고서와 공시로 다시 보는 논지 추적도 한다. `implied.py` 는 지금 시가총액이 깔고 있는 가정을 거꾸로 푼다: PER·PBR·배당수익률의 지난 월말 밴드, 역DCF (앞 10년 잉여현금 성장률), 필요한 ROE. 매수·매도 신호는 내지 않는다 |
 
 ## 분석 에이전트
@@ -101,13 +125,12 @@ broker: show -> approve -> place -> watch                      (모의투자, �
 ## 키 없이 먼저 돌려 보기
 
 ```bash
-git clone https://github.com/sinkytiger/day-trader-skill-kr.git
-cd day-trader-skill-kr
-python krcommon/demo.py
+python krcommon/demo.py          # 저장소 폴더에서
+python krcommon/demo.py --en     # 단계마다 영어 요약 줄을 붙여서 (English summary lines)
 ```
 
 합성 종목 3개(실제 시세 아님)로 8단계를 차례로 돌리고, 끝에 같은 자료로 `/trader-kr-today` 한 번에 보기를 보여 준다. 각 스킬이 쓰는 스크립트를 오프라인 옵션으로 그대로 부르고,
-돌린 명령과 출력을 단계마다 보여 준다. 5초쯤 걸리고, 결과 파일은 `trader-kr-demo/trader-kr/` 에 남는다. 네트워크를
+돌린 명령과 출력을 단계마다 보여 준다. 몇 초면 끝나고, 결과 파일은 `trader-kr-demo/trader-kr/` 에 남는다. 네트워크를
 쓰지 않고 실제 키도 읽지 않는다: 스크립트의 홈 폴더를 데모 폴더로 바꾸고 키 환경변수를 지운 채 돌린다. 플러그인으로
 설치했다면 Claude 에게 "데모 돌려 줘" 라고 하면 된다.
 
@@ -119,10 +142,13 @@ PASS  #1 매수 SYN001 합성종목 119주, 진입
 ...
 == 8/8 전략 검증 실험실: 48개 규칙을 앞에서 고르고 뒤에서 확인 (/trader-kr-lab) ==
 고른 규칙의 시험 기간 성적: 거래 36건, 비용 뺀 평균 R -0.518 (95% 구간 -0.883 ~ -0.137). 비용 뺀 기대값이
-음수입니다. 이 규칙들로는 남는 게 없습니다.
+음수입니다. 이 규칙들로는 남는 게 없습니다. 전 기간 48개 규칙 중 비용 뺀 평균 R 이 양수인 것 0개, 홀름 보정 뒤 유의한 것 0개.
 ```
 
 합성 자료는 시드를 고정한 무작위 걸음이라 남는 규칙이 없어야 정상이고, 실제로 그렇게 나온다.
+
+위 GIF 와 그림(`docs/demo.ko.gif`, `docs/demo.en.gif`, `docs/today-card.ko.png`, `docs/today-card.en.png`)은
+`python docs/make_demo_gif.py` 가 이 데모를 돌린 출력에서 줄을 골라 그린 것이다 (그림을 그리는 데만 Pillow 가 필요하다).
 
 ## 설치
 
@@ -254,9 +280,11 @@ KRX 응답이 한 번에 몇 초씩 걸려서 날짜 여섯 개씩 동시에 받
 토스증권 Open API 에는 모의투자 서버가 없어서(2026-10-29 문서 확인) 주문은 한국투자증권 모의투자로 연습한다. 실전 서버
 주소는 이 저장소에 없고, 인증 정보가 실전 계좌라고 하면 거절한다.
 
-주문은 원본처럼 세 겹 승인을 지킨다: trader-kr-risk 가 오늘 그 주문 그대로 통과시켰고(지문이 같음), 사용자가 채팅에서 그
+사는 주문은 원본처럼 세 겹 승인을 지킨다: trader-kr-risk 가 오늘 그 주문 그대로 통과시켰고(지문이 같음), 사용자가 채팅에서 그
 주문 하나에 "네" 라고 했고(`approve` 가 답을 글자 그대로 기록, 10분 안에 한 번만), Claude 의 도구 승인 카드에서 허용을
 눌렀을 때만. 그리고 `trader-kr/config.json` 의 `"send_orders"` 가 true 여야 하는데, 이 값은 사용자가 직접 바꾼다.
+그 "네" 하나는 체결된 수량의 목표가 지정가 매도와, watch 가 손절가나 청산 시각에 내는 시장가 매도까지 덮는다. 새로 사는
+주문은 늘 새 "네" 가 필요하다. `flatten` (보유분 지금 팔기) 은 따로 "네" 와 승인 카드를 받는다.
 
 체결되면 일지에 적고 목표가 지정가 매도를 증권사에 건다. 손절은 증권사에 걸리지 않는다: `broker.py watch` 가 현재가를
 보다가 손절가 이하이거나 청산 시각(15:15)이 되면 목표가 주문을 취소하고 시장가로 판다. watch 가 돌고 있지 않으면 손절이
@@ -365,6 +393,7 @@ krcommon/               krx.py (시장 규칙), toss.py (토스증권 시세), t
                         dart.py (그날 공시), dartdoc.py (공시 원문, 개인 정보 가림), watch.py (관심 종목과 기간), financials.py (DART 사업보고서 재무제표, 시가총액), krxdata.py (KRX 공식 일봉), kis.py (한국투자증권 모의투자), keys.py (키 등록), liquidity.py (호가창),
                         doctor.py (연결 점검), demo.py (키 없이 8단계), synth.py (합성 1분봉)
 tests/                  unittest, 가짜 토스증권 서버
+docs/                   demo.ko.gif, demo.en.gif, today-card.*.png (데모 출력 그림), make_demo_gif.py (그림 만들기, Pillow 필요)
 .github/workflows/      tests.yml (시험과 데모, 키 없음)
 THIRD_PARTY_NOTICES.md  다른 저장소에서 옮기거나 참고한 것 (원본, 라이선스, 바꾼 것)
 LICENSES/               Apache-2.0.txt (논지 추적이 옮긴 원본의 라이선스 전문)
@@ -372,25 +401,11 @@ LICENSES/               Apache-2.0.txt (논지 추적이 옮긴 원본의 라이
 
 ## In English
 
-A Korean-market port of [day-trader-skill](https://github.com/Jakeschincariol/day-trader-skill) (MIT): seventeen Claude skills
-for KOSPI/KOSDAQ day trades (scanner, weekly market-note data with Telegram push, price alerts for the plan's stop, target and flat-by time, DART filing alerts for the watchlist, officer and major-shareholder
-trade reports and 30-day-ahead trade plans read from the filings, quarterly earnings from DART reports with
-year-over-year growth and a derived fourth quarter, entry timer, exit planner, Monte Carlo time machine, position sizing, risk check,
-a trade journal that measures plan adherence, a walk-forward strategy lab with Holm-corrected tests, and a
-one-call "today" skill that runs the right steps for the time of day and prints one card per candidate, a long-term
-lab that tests sixteen monthly-rebalanced strategies against a cap-weighted top-300 benchmark on survivorship-free KRX
-daily data since 2010 (it never prints what to buy now), a checklist that scores one company against Graham, Buffett
-and Lynch criteria from DART annual reports and KRX market caps (numbers from code, no buy or sell signals) with a
-thesis tracker, an analyst subagent that runs those steps and returns one page, and an order
-skill that trades only on a Korea Investment & Securities paper account after the same three approvals as the original),
-reading Toss Securities Open API market data. The long-term lab also tests 17 value, quality and risk-flag rules on
-DART annual reports as they were filed at the time (rebalanced each April), can lock rules and score only the months
-after the lock, and `implied.py` backs out what today's market cap assumes (multiple bands, reverse DCF, required ROE);
-none of it prints what to buy. It adds KRX session hours (continuous trading 09:00 to 15:20), tick sizes,
-the ±30% price limits, transaction tax and fees in every loss and reward:risk figure, and blocks on exchange warnings,
-volatility interruptions and trading halts. Orders go only to the KIS paper-trading server, after a risk-check PASS, a "yes" in chat and a tool approval (the user keeps that prompt on with two `ask` permission rules, see 주문 (모의투자)); no script calls a live account or Toss order endpoints. The journal can read the user's own Toss account (holdings and order history, GET only) to log fills placed in the Toss app. Tests run
-offline on synthetic data, because Toss data may only be used for the account holder's own trading.
-To see all eight steps without any keys, run `python krcommon/demo.py` (synthetic data, no network, about 5 seconds).
+The English README is [README.en.md](README.en.md). In short: seventeen Claude Code skills that check one KOSPI/KOSDAQ day
+trade with numbers before you buy (scanner, entry timer, exit plan, 10,000-replay time machine, position size, risk check,
+journal, strategy labs, DART filings and earnings), ported from
+[Jakeschincariol/day-trader-skill](https://github.com/Jakeschincariol/day-trader-skill). Orders go only to a Korea
+Investment & Securities paper account after three approvals. Try it offline with `python krcommon/demo.py --en`.
 
 MIT. 원본 저작권 표시는 [LICENSE](LICENSE) 에 그대로 있다. 논지 추적은 anthropics/financial-services 의 thesis-tracker
 (Apache-2.0) 를 옮기고 고친 것이고, 그 부분은 Apache-2.0 을 따른다. 출처와 바꾼 것은

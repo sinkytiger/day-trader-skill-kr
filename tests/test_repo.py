@@ -164,11 +164,16 @@ class Repo(unittest.TestCase):
             self.assertIn("바꾼 것", src, f)
 
     def test_readme_names_every_skill(self):
+        for name in ("README.md", "README.en.md"):
+            with open(os.path.join(ROOT, name), encoding="utf-8") as fh:
+                readme = fh.read()
+            for s in SKILLS:
+                self.assertIn("/" + s, readme, name)
+            self.assertIn("not financial advice", readme, name)
+            for pic in re.findall(r"!\[[^\]]*\]\((?!https?:)([^)]+)\)", readme):   # README 의 그림은 저장소에 있다
+                self.assertTrue(os.path.isfile(os.path.join(ROOT, pic)), "%s: %s" % (name, pic))
         with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
-            readme = fh.read()
-        for s in SKILLS:
-            self.assertIn("/" + s, readme)
-        self.assertIn("not financial advice", readme)
+            self.assertIn("(README.en.md)", fh.read())
 
     def test_no_em_dashes_or_live_keys(self):
         for p in text_files():

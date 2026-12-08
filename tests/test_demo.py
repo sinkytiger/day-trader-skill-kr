@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -20,11 +21,79 @@ class Demo(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def run_demo(self, folder=None):
+    def run_demo(self, folder=None, extra=()):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            code = demo.main(["--dir", folder or self.dir, "--replays", "300"])
+            code = demo.main(["--dir", folder or self.dir, "--replays", "300"] + list(extra))
         return code, out.getvalue()
+
+    def test_readmes_show_real_demo_output(self):
+        """README 두 개에 옮긴 데모 출력은 지금 데모가 기본 재생 횟수로 내는 줄 그대로다."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = demo.main(["--dir", self.dir, "--en"])
+        text = out.getvalue()
+        self.assertEqual(code, 0, text)
+        printed = set(x.rstrip() for x in text.splitlines())
+
+        def blocks(path, after):
+            with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
+                body = fh.read().split(after, 1)[1]
+            return [b.split("```", 1)[0] for b in body.split("```text\n")[1:]]
+
+        en = blocks("README.en.md", "## What the demo prints")[0]
+        ko_card, ko_lab = blocks("README.md", "## 이렇게 보인다")[:2]
+        checked = 0
+        for block in (en, ko_card):
+            for x in block.splitlines():
+                if x.strip():
+                    self.assertIn(x.rstrip(), printed, x)
+                    checked += 1
+        self.assertGreater(checked, 40)
+        self.assertEqual(sum(1 for x in en.splitlines() if x.startswith("EN: ")), 9)
+        # 실험실 판정은 한 줄을 README 에서 두 줄로 나눠 적었다
+        self.assertIn(" ".join(ko_lab.split()), " ".join(text.split()))
+
+    def test_english_summaries_follow_each_step(self):
+        code, plain = self.run_demo()
+        self.assertEqual(code, 0, plain)
+        self.assertNotIn("EN:", plain)
+        code, text = self.run_demo(extra=["--en"])
+        self.assertEqual(code, 0, text)
+        en = [x for x in text.splitlines() if x.startswith("EN: ")]
+        starts = ["Offline demo", "Scanner: 1 of 3", "Entry timer: signal at 10:15", "Exit plan, made before buying",
+                  "Time machine:", "Position size: 119 shares", "Risk check: PASS", "Journal: bought at",
+                  "Strategy lab: 48", "One card:", "All eight steps"]
+        self.assertEqual(len(en), len(starts), en)
+        for line, start in zip(en, starts):
+            self.assertTrue(line[4:].startswith(start), line)
+        for line in text.splitlines():
+            if line.startswith(("EN: ", "    ")) and line.isascii():
+                self.assertLessEqual(len(line), 100, line)
+
+        # 영어 줄을 빼면 기본 출력과 같다 (걸린 시간 줄만 다를 수 있다)
+        def korean(t):
+            keep, in_en = [], False
+            for x in t.splitlines():
+                if x.startswith("EN: "):
+                    in_en = True
+                    continue
+                if in_en and x.startswith("    "):
+                    continue
+                in_en = False
+                keep.append(re.sub(r"^\(\d+\.\d초, 종료 코드", "(t, 종료 코드", x))
+            return keep
+        self.assertEqual(korean(text), korean(plain))
+
+        # 영어 줄의 숫자는 한국어 출력의 숫자와 같다
+        joined = " ".join(x.strip() for x in text.splitlines() if x.startswith(("EN: ", "    ")) and x.isascii())
+        self.assertEqual(re.search(r"Target first ([\d.]+%)", joined).group(1),
+                         re.search(r"목표 먼저\s+([\d.]+%)", text).group(1))
+        self.assertEqual(re.search(r"after costs: (\d+) of 48", joined).group(1),
+                         re.search(r"양수인 것 (\d+)개", text).group(1))
+        self.assertEqual(re.search(r"Loss at the stop ([\d,]+) won", joined).group(1),
+                         re.search(r"손절 때 손실 ([\d,]+)원 \(한도", text).group(1))
+        self.assertIn("Out of sample: %s trades" % re.search(r"시험 기간 성적: 거래 (\d+)건", text).group(1), joined)
 
     def test_all_eight_steps_run_offline(self):
         code, text = self.run_demo()
