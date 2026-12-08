@@ -25,6 +25,11 @@ and exchange warnings and halts.
 git clone https://github.com/sinkytiger/day-trader-skill-kr.git && cd day-trader-skill-kr && python krcommon/demo.py --en
 ```
 
+Or try it in the browser with nothing installed: the button opens a GitHub Codespace and runs the demo when it starts
+(needs a GitHub account; personal accounts get a monthly free allowance).
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/sinkytiger/day-trader-skill-kr?quickstart=1)
+
 **Install in Claude Code.**
 
 ```

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 키 없이 먼저 돌려 보기 (Try the offline demo)
+    url: https://github.com/sinkytiger/day-trader-skill-kr#readme
+    about: 합성 자료로 도는 데모와 설치 방법은 README 에 있습니다.

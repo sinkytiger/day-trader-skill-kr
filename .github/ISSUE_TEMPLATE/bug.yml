@@ -1,0 +1,34 @@
+name: 오류 (Bug)
+description: 스크립트가 멈추거나, 결과가 이상하거나, 설치가 안 될 때
+title: "[오류] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        API 키, 토큰, 계좌번호, 토스증권 시세 숫자는 붙이지 마세요. 출력에 있으면 지우고 붙여 주세요.
+        Please remove API keys, tokens, account numbers and Toss Securities prices before pasting.
+  - type: textarea
+    id: what
+    attributes:
+      label: 무엇을 했나요 (What you ran)
+      description: 돌린 명령이나 Claude 에게 한 말. 예) `python krcommon/demo.py`, "오늘 장 봐 줘"
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: 나온 결과 (What happened)
+      description: 오류 메시지나 출력의 해당 부분
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 기대한 결과 (What you expected)
+  - type: input
+    id: env
+    attributes:
+      label: 환경 (OS, Python 버전, 플러그인 버전)
+      placeholder: "Windows 11, Python 3.12, 0.18.0"

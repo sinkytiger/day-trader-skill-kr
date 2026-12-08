@@ -18,6 +18,11 @@
 git clone https://github.com/sinkytiger/day-trader-skill-kr.git && cd day-trader-skill-kr && python krcommon/demo.py
 ```
 
+설치 없이 브라우저에서 해 보려면 아래 단추를 누른다. GitHub 계정으로 열리고, 열리면 데모가 저절로 돈다. 개인 계정은
+매달 주어지는 무료 사용량 안에서 쓸 수 있다.
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/sinkytiger/day-trader-skill-kr?quickstart=1)
+
 **Claude Code 에 설치.**
 
 ```

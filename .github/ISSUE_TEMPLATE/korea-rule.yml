@@ -1,0 +1,38 @@
+name: 국내 규칙이 틀렸어요 (A Korean market rule is wrong)
+description: 호가 단위, 장 시간, 상·하한가, 세금·수수료, 거래소 조치, 공시 규칙처럼 국내 시장 규칙이 코드와 다를 때
+title: "[규칙] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        고맙습니다. 규칙 하나에 이슈 하나로 적어 주세요.
+        토스증권 시세 숫자, 계좌 내용, API 키는 붙이지 마세요. 토스증권 자료는 본인 매매 목적으로만 쓸 수 있습니다.
+        Please do not paste Toss Securities prices, account data or API keys.
+  - type: dropdown
+    id: area
+    attributes:
+      label: 어느 규칙인가요 (Which rule)
+      options:
+        - 장 시간 (session hours)
+        - 호가 단위 (tick sizes)
+        - 상·하한가 (price limits)
+        - 세금·수수료 (tax and fees)
+        - 거래소 조치 (warnings, VI, halts)
+        - 공시·보고 규칙 (DART filings, reporting rules)
+        - 기타 (other)
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: 지금 코드는 이렇게 합니다 (What the code does now)
+      description: 스킬 이름, 명령, 나온 결과를 적어 주세요. 합성 데모(`python krcommon/demo.py`)로 보이면 더 좋습니다.
+    validations:
+      required: true
+  - type: textarea
+    id: rule
+    attributes:
+      label: 맞는 규칙과 근거 (The correct rule and its source)
+      description: 한국거래소 규정, 법령 조문, 증권사 안내처럼 확인할 수 있는 출처의 링크를 붙여 주세요. 언제부터 바뀐 규칙인지도 알면 적어 주세요.
+    validations:
+      required: true

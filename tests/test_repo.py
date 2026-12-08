@@ -30,7 +30,7 @@ def text_files():
     for base, dirs, files in os.walk(ROOT):
         dirs[:] = [d for d in dirs if d not in (".git", "__pycache__", "trader-kr")]
         for f in files:
-            if f.endswith((".md", ".py", ".json", ".txt")) or f in ("LICENSE", ".gitignore"):
+            if f.endswith((".md", ".py", ".json", ".txt", ".yml")) or f in ("LICENSE", ".gitignore"):
                 yield os.path.join(base, f)
 
 
@@ -174,6 +174,19 @@ class Repo(unittest.TestCase):
                 self.assertTrue(os.path.isfile(os.path.join(ROOT, pic)), "%s: %s" % (name, pic))
         with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
             self.assertIn("(README.en.md)", fh.read())
+
+    def test_codespace_runs_the_offline_demo(self):
+        """README 의 Codespaces 단추로 열면 키 없는 데모만 돈다 (설치할 패키지 없음)."""
+        with open(os.path.join(ROOT, ".devcontainer", "devcontainer.json"), encoding="utf-8") as fh:
+            dc = json.load(fh)
+        self.assertIn("python", dc["image"])
+        cmd = dc["postAttachCommand"].split()
+        self.assertEqual(cmd[:2], ["python", "krcommon/demo.py"])
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, cmd[1])))
+        self.assertNotIn("postCreateCommand", dc)                     # pip install 같은 설치 단계가 없다
+        for name in ("README.md", "README.en.md"):
+            with open(os.path.join(ROOT, name), encoding="utf-8") as fh:
+                self.assertIn("codespaces.new/sinkytiger/day-trader-skill-kr", fh.read(), name)
 
     def test_no_em_dashes_or_live_keys(self):
         for p in text_files():
