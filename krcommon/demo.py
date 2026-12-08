@@ -256,9 +256,14 @@ def en_summary(folder, key):
         if o["trades"]:
             text += " Out of sample: %d trades, average R after costs %+.3f" % (o["trades"], o["avg_R_net"])
             text += (" (95%% CI %+.3f to %+.3f)." % tuple(o["ci"])) if o["ci"] else "."
-        text += (" Over the whole period, rules with a positive average after costs: %d of %d; significant after the "
-                 "Holm correction: %d."
-                 % (pos, L["rules"], sig))
+        traded = sum(1 for r in L["table"] if r["trades"])
+        if traded < L["rules"]:
+            text += (" Over the whole period, %d of the %d rules traded at all (the other %d never triggered); "
+                     "positive average after costs: %d of %d; significant after the Holm correction: %d."
+                     % (traded, L["rules"], L["rules"] - traded, pos, traded, sig))
+        else:
+            text += (" Over the whole period, rules with a positive average after costs: %d of %d; significant after the "
+                     "Holm correction: %d." % (pos, L["rules"], sig))
         if pos == 0 and sig == 0:
             text += " The prices are a seeded random walk, so this is the right answer: nothing is left after costs."
         return text

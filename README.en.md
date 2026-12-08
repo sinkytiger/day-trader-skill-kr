@@ -85,9 +85,10 @@ EN: Journal: bought at 30,500 (10:15; the plan said 30,450), sold at 31,150 at 1
 
 EN: Strategy lab: 48 opening-range rules on 2 stocks and 62 sessions. Each round picks the best rule
     on 30 sessions and scores it on the next 10. Out of sample: 36 trades, average R after costs
-    -0.518 (95% CI -0.883 to -0.137). Over the whole period, rules with a positive average after
-    costs: 0 of 48; significant after the Holm correction: 0. The prices are a seeded random walk,
-    so this is the right answer: nothing is left after costs.
+    -0.518 (95% CI -0.883 to -0.137). Over the whole period, 24 of the 48 rules traded at all (the
+    other 24 never triggered); positive average after costs: 0 of 24; significant after the Holm
+    correction: 0. The prices are a seeded random walk, so this is the right answer: nothing is left
+    after costs.
 
 EN: One card: the same data at 10:15, as when you ask Claude "오늘 장 봐 줘" (how does the market look
     today?). 1 candidate. SYN001 PASS: 119 shares, stop 30,100 / target 31,150, out by 15:15; of the

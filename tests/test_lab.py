@@ -104,6 +104,18 @@ class Experiment(unittest.TestCase):
         self.assertNotIn("보정 뒤에도 남는 규칙이 있습니다", v)       # 무작위 걸음에서 남는 규칙이 나오면 안 된다
         self.assertTrue(any("2. 워크포워드" in x for x in lab.report(self.res)))
 
+    def test_verdict_counts_only_rules_that_traded(self):
+        """거래가 한 번도 없던 규칙은 '양수 0개' 의 분모에 넣지 않고 따로 적는다."""
+        traded = sum(1 for r in self.res["table"] if r["trades"])
+        idle = self.res["rules"] - traded
+        self.assertGreater(idle, 0)                                    # 이 합성 자료에서는 거래량 조건 규칙이 거래 0건
+        v = lab.verdict(self.res)
+        self.assertIn("전 기간 거래가 난 규칙 %d개 중" % traded, v)
+        self.assertIn("(나머지 %d개는 거래 없음)" % idle, v)
+        res = dict(self.res, table=[dict(r, trades=max(r["trades"], 1)) for r in self.res["table"]])
+        self.assertIn("전 기간 %d개 규칙 중" % self.res["rules"], lab.verdict(res))
+        self.assertNotIn("거래 없음", lab.verdict(res))
+
     def test_too_few_sessions(self):
         by = {"SYN001": dict(list(lab.full_sessions(synth.make_history()).items())[:20])}
         with self.assertRaises(lab.LabError):

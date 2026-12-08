@@ -89,8 +89,8 @@ class Demo(unittest.TestCase):
         joined = " ".join(x.strip() for x in text.splitlines() if x.startswith(("EN: ", "    ")) and x.isascii())
         self.assertEqual(re.search(r"Target first ([\d.]+%)", joined).group(1),
                          re.search(r"목표 먼저\s+([\d.]+%)", text).group(1))
-        self.assertEqual(re.search(r"after costs: (\d+) of 48", joined).group(1),
-                         re.search(r"양수인 것 (\d+)개", text).group(1))
+        self.assertEqual(re.search(r"after costs: (\d+) of (\d+)", joined).groups(),
+                         re.search(r"규칙 (\d+)개 중 비용 뺀 평균 R 이 양수인 것 (\d+)개", text).groups()[::-1])
         self.assertEqual(re.search(r"Loss at the stop ([\d,]+) won", joined).group(1),
                          re.search(r"손절 때 손실 ([\d,]+)원 \(한도", text).group(1))
         self.assertIn("Out of sample: %s trades" % re.search(r"시험 기간 성적: 거래 (\d+)건", text).group(1), joined)

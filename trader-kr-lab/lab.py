@@ -300,7 +300,14 @@ def verdict(res):
         tail = "시험 기간에는 0보다 컸지만 전 기간 보정 검정을 통과한 규칙은 없습니다. 우연일 수 있습니다."
     else:
         tail = "0과 구별되지 않습니다. 남는다고 말할 근거가 없습니다."
-    extra = " 전 기간 %d개 규칙 중 비용 뺀 평균 R 이 양수인 것 %d개, 홀름 보정 뒤 유의한 것 %d개." % (res["rules"], pos, sig)
+    traded = sum(1 for r in res["table"] if r["trades"])
+    idle = res["rules"] - traded
+    if idle:
+        # 거래가 한 번도 없던 규칙은 양수·음수를 말할 수 없으니 분모에서 빼고 따로 적는다
+        extra = (" 전 기간 거래가 난 규칙 %d개 중 비용 뺀 평균 R 이 양수인 것 %d개, 홀름 보정 뒤 유의한 것 %d개"
+                 " (나머지 %d개는 거래 없음)." % (traded, pos, sig, idle))
+    else:
+        extra = " 전 기간 %d개 규칙 중 비용 뺀 평균 R 이 양수인 것 %d개, 홀름 보정 뒤 유의한 것 %d개." % (res["rules"], pos, sig)
     return head + ". " + tail + extra
 
 
