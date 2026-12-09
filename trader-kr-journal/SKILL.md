@@ -34,6 +34,7 @@ python "${CLAUDE_SKILL_DIR}/journal.py" sync --dry-run                  # 토스
 python "${CLAUDE_SKILL_DIR}/journal.py" sync                            # 토스증권 오늘 체결 적기
 python "${CLAUDE_SKILL_DIR}/journal.py" sync --date 2026-10-30 --symbol 005930
 python "${CLAUDE_SKILL_DIR}/journal.py" holdings                        # 보유 주식과 손절가까지 거리
+python "${CLAUDE_SKILL_DIR}/../krcommon/htmlreport.py" journal --since 2026-10-01  # 그림으로: trader-kr/journal.html
 ```
 
 ## 읽고 쓰는 것
@@ -89,7 +90,9 @@ python "${CLAUDE_SKILL_DIR}/journal.py" holdings                        # 보유
 3. "내 계좌 봐 줘" 나 장중 점검에는 `holdings` 를 돌리고 "확인할 것" 을 그대로 말한다. 손절가 이하라는 줄은 사용자가
    정해 둔 규칙을 다시 알려 주는 것이지 팔라는 권유가 아니다.
 4. 주말이나 한 달에 한 번 `report` 를 돌려 습관을 말한다. 늦은 진입의 평균 R 이 제때 진입보다 나쁘면, 그것이
-   가장 먼저 고칠 습관이라고 말한다.
+   가장 먼저 고칠 습관이라고 말한다. 그림으로 보고 싶다고 하면 `htmlreport.py journal` 로 `trader-kr/journal.html` 을
+   만든다 (닫힌 거래가 5건 이상이면 비용 뺀 R 누적, 주마다 어긴 거래, 비용이 가져간 돈 그림이 붙는다). 본인 거래
+   기록이니 공유하거나 게시하지 말라고 함께 말한다.
 5. 청산이 20건 미만이면 작은 표본이라고 말한다.
 
 ## 예시 (합성 자료)

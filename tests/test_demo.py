@@ -35,6 +35,8 @@ class Demo(unittest.TestCase):
         text = out.getvalue()
         self.assertEqual(code, 0, text)
         printed = set(x.rstrip() for x in text.splitlines())
+        with open(os.path.join(self.dir, "trader-kr", "report.en.html"), encoding="utf-8") as fh:
+            self.assertIn("<html lang='en'>", fh.read())         # --en 은 그림 화면도 영어판을 쓴다
 
         def blocks(path, after):
             with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
@@ -90,7 +92,7 @@ class Demo(unittest.TestCase):
         self.assertEqual(re.search(r"Target first ([\d.]+%)", joined).group(1),
                          re.search(r"목표 먼저\s+([\d.]+%)", text).group(1))
         self.assertEqual(re.search(r"after costs: (\d+) of (\d+)", joined).groups(),
-                         re.search(r"규칙 (\d+)개 중 비용 뺀 평균 R 이 양수인 것 (\d+)개", text).groups()[::-1])
+                         re.search(r"(\d+)개(?: 규칙)? 중 비용 뺀 평균 R 이 양수인 것 (\d+)개", text).groups()[::-1])
         self.assertEqual(re.search(r"Loss at the stop ([\d,]+) won", joined).group(1),
                          re.search(r"손절 때 손실 ([\d,]+)원 \(한도", text).group(1))
         self.assertIn("Out of sample: %s trades" % re.search(r"시험 기간 성적: 거래 (\d+)건", text).group(1), joined)

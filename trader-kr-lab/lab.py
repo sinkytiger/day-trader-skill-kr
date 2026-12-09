@@ -334,8 +334,9 @@ def report(res):
             L.append("   %s~%s 고를 규칙 없음 (학습 기간 거래 %d건 미만)" % (f["test"][0], f["test"][1], st["min_trades"]))
     o = res["oos"]
     if o["chosen_train_avg_R_net"] is not None and o["avg_R_net"] is not None:
-        L.append("   고를 때 평균 R %+.3f 이던 규칙들이 시험 기간에는 %+.3f. 이 차이가 고르는 데서 생긴 착시입니다."
-                 % (o["chosen_train_avg_R_net"], o["avg_R_net"]))
+        # 차이의 원인을 단정하지 않는다: 고른 몫과 우연이 섞여 있고, 한 번의 실험으로는 나눌 수 없다
+        L.append("   고를 때 평균 R %+.3f, 시험 기간 %+.3f. 고를 때 성적에는 여럿 중 가장 잘된 것을 고른 몫이 들어 있어 "
+                 "판단은 시험 기간 성적으로 합니다." % (o["chosen_train_avg_R_net"], o["avg_R_net"]))
     L.append("")
     co = res["costs"]
     L.append("3. 비용: 전 거래 평균 R 비용 전 %+.3f, 비용 뒤 %+.3f%s." % (

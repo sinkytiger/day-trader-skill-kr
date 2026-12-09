@@ -6,8 +6,10 @@
     python krcommon/htmlreport.py files --plan trader-kr/plan.json --orders trader-kr/orders.json \\
         --risk trader-kr/state/risk.json --timemachine trader-kr/timemachine.json \\
         --journal trader-kr/journal.jsonl --lab trader-kr/lab.json --out trader-kr/report.html
+    python krcommon/htmlreport.py journal         # 본인 거래 일지를 trader-kr/journal.html 로 (추이 그림 포함)
+    python krcommon/htmlreport.py files ... --en  # 영어로 (today, files, journal 모두. 판정 문장은 파일 그대로 한국어)
     python krcommon/htmlreport.py site --demo trader-kr-demo --out _site --repo https://github.com/OWNER/REPO
-                                                  # 데모 폴더로 공개용 쪽 두 개 (index.html, today.html)
+                                                  # 데모 폴더로 공개용 쪽 (index.html, today.html, en/ 의 영어판 둘)
 
 숫자는 각 스킬이 남긴 JSON 에서만 읽고 새로 판단하지 않는다. 판정 문장도 그 파일의 것을 그대로 옮긴다.
 표준 라이브러리만 쓰고 네트워크를 쓰지 않는다 (외부 글꼴·스크립트·이미지 없음). 그림은 SVG 이고,
@@ -17,12 +19,14 @@ site 는 demo.py 가 만든 합성 자료 폴더만 받는다: 데모 표시 파
 """
 
 import argparse
+import contextlib
 import datetime
 import html
 import importlib.util
 import json
 import math
 import os
+import re
 import sys
 import webbrowser
 
@@ -43,11 +47,133 @@ SITE_INTRO = ("키 없는 데모가 GitHub Actions 에서 합성 종목 3개로 
 NOTE_SYNTH = "합성 자료 (키 없는 데모). 실제 시세가 아닙니다."
 NOTE_TOSS = ("토스증권 시세로 계산한 숫자가 들어 있습니다. 본인 매매 참고용이고, 이 화면을 공유하거나 게시하지 마세요 "
              "(토스증권 Open API 이용 조건).")
+NOTE_OWN = ("본인 거래 기록입니다 (토스증권에서 읽어 온 체결이 들어 있을 수 있습니다). 본인만 보고 공유하거나 게시하지 "
+            "마세요.")
+NOTE_EXAMPLE = ("예시 일지는 합성 자료입니다. 4단계 타임머신이 같은 규칙을 지난 거래일에 다시 적용한 거래를 일지 줄로 옮기고, "
+                "늦은 진입 6건, 손절 어김 2건, 청산 시각 넘김 1건을 일부러 섞었습니다. 실제 거래가 아닙니다.")
+MIN_TREND = 5                # 닫힌 거래가 이만큼은 있어야 추이를 그린다
 NOTE_ADVICE = "주문은 내지 않았습니다. 교육과 도구일 뿐 투자 권유가 아닙니다 (not financial advice)."
+# 영어판 (krcommon/htmlreport.py --en, 공개용 쪽의 en/)
+SITE_INTRO_EN = ("Made by the keyless demo in GitHub Actions on three synthetic stocks. Not market prices. To make this "
+                 "page yourself, clone the repository, run python krcommon/demo.py --en and open "
+                 "trader-kr-demo/trader-kr/report.en.html. Verdict sentences are copied from the scripts' files, "
+                 "so they stay in Korean.")
+NOTE_SYNTH_EN = "Synthetic data (keyless demo). Not market prices."
+NOTE_TOSS_EN = ("Contains numbers computed from Toss Securities prices. For your own trading only: do not share or "
+                "post this page (Toss Securities Open API terms).")
+NOTE_OWN_EN = ("Your own trade record (it may include fills read from Toss Securities). Keep it to yourself: do not "
+               "share or post it.")
+NOTE_ADVICE_EN = "No order was placed. Education and tooling only, not financial advice."
 
 
 class ReportError(Exception):
     pass
+
+
+_LANG = ["ko"]
+
+
+def tr(ko, en):
+    """지금 쓰는 쪽의 언어로 (기본 한국어). 파일에서 옮긴 판정 문장은 번역하지 않는다."""
+    return en if _LANG[0] == "en" else ko
+
+
+@contextlib.contextmanager
+def lang(code):
+    """with lang("en"): 안에서 만든 쪽은 영어. 끝나면 원래 언어로."""
+    old = _LANG[0]
+    _LANG[0] = code
+    try:
+        yield
+    finally:
+        _LANG[0] = old
+
+
+def english(fn, *args, **kw):
+    with lang("en"):
+        return fn(*args, **kw)
+
+
+def won(x):
+    s = krx.won(x)
+    return "KRW " + s[:-1] if _LANG[0] == "en" else s
+
+
+def signed_won(x):
+    return ("+" if x > 0 else "-" if x < 0 else "") + won(abs(x))
+
+
+def plural(n, one, many=None):
+    """영어 쪽 수 붙이기: plural(1, "trade") -> '1 trade'."""
+    return "%s %s" % (format(n, ","), one if n == 1 else (many or one + "s"))
+
+
+def shares(n):
+    return tr("%s주" % format(n or 0, ","), plural(n or 0, "share"))
+
+
+def stock_name(name):
+    """합성 종목 이름은 영어 쪽에서 (synthetic) 으로."""
+    if _LANG[0] == "en" and name and name.startswith("합성종목"):
+        return "(synthetic)"
+    return name or ""
+
+
+LIMITS_EN = {"최대 손실": "Max loss per trade", "종목 한도": "Per-stock cap", "주문 한도": "Per-order cap", "현금": "Cash"}
+
+
+STOP_RULES_EN = {"or_mid": "opening-range midpoint", "or_low": "opening-range low"}
+
+
+def limit_name(name):
+    return tr(name, LIMITS_EN.get(name, name)) if name else ""
+
+
+def rule_text(v):
+    """lab.py 의 name() 과 같은 꼴의 영어 이름."""
+    stop = ("%g%%-stop" % v["pct"]) if v.get("stop") == "pct" else \
+        {"or_mid": "mid-stop", "or_low": "low-stop"}.get(v.get("stop"), str(v.get("stop")))
+    target = "%gR" % v["target_r"] if v.get("target_r") else "no-target"
+    return "ORB%d %s %s%s%s" % (v["or_minutes"], stop, target, " vol%gx" % v["vol_x"] if v.get("vol_x") else "",
+                                " cost-filter" if v.get("cost_filter") else "")
+
+
+def rule_name(name, variants=None):
+    """실험실 규칙 이름: 한국어 쪽은 파일 그대로, 영어 쪽은 표의 variant 로 다시 쓴다 (모르면 그대로)."""
+    if _LANG[0] == "en" and variants and name in variants:
+        return rule_text(variants[name])
+    return name or ""
+
+
+def en_won(s):
+    return "KRW " + s[:-1] if s.endswith("원") else s
+
+
+def flag_text(f):
+    """journal.py 가 적은 어긴 것: 영어 쪽에서는 알려진 꼴만 옮긴다 (모르는 것은 그대로)."""
+    if _LANG[0] != "en":
+        return f
+    m = re.match(r"^늦은 진입 (\d+)분$", f)
+    if m:
+        return "late entry (%s min)" % m.group(1)
+    m = re.match(r"^수량 초과 \(손절 때 (.+), 한도 (.+)\)$", f)
+    if m:
+        return "oversized (loss at the stop %s, limit %s)" % (en_won(m.group(1)), en_won(m.group(2)))
+    m = re.match(r"^손절 어김 \(손절가 (.+) 보다 (.+)원 아래에서 나옴\)$", f)
+    if m:
+        return "stop ignored (sold %s below the stop at %s)" % (m.group(2), m.group(1))
+    m = re.match(r"^다음 날로 넘김 \((.+) 청산\)$", f)
+    if m:
+        return "held overnight (closed %s)" % m.group(1)
+    m = re.match(r"^청산 시각 (.+) 를 넘김 \((.+) 청산\)$", f)
+    if m:
+        return "past the flat-by time %s (closed %s)" % m.groups()
+    return f
+
+
+def as_printed(what):
+    """파일에서 옮긴 한국어 글의 이름표."""
+    return tr("%s (파일 그대로)" % what[0], "%s (copied from the file, in Korean)" % what[1])
 
 
 def esc(s):
@@ -56,10 +182,6 @@ def esc(s):
 
 def px(x):
     return krx.price_str(x) if x is not None else "-"
-
-
-def signed_won(x):
-    return ("+" if x > 0 else "-" if x < 0 else "") + krx.won(abs(x))
 
 
 def pct(x, digits=0):
@@ -171,7 +293,8 @@ def fan_svg(tm, fan_id):
         return " ".join(pts)
 
     s = ["<svg viewBox='0 0 %d %d' role='img' tabindex='0' class='fan' data-fan='%s' aria-label='%s'>"
-         % (W, H, fan_id, esc("재생 경로의 가격 범위. 표로 보기에 같은 숫자가 있습니다"))]
+         % (W, H, fan_id, esc(tr("재생 경로의 가격 범위. 표로 보기에 같은 숫자가 있습니다",
+                                 "Price range of the replayed paths. The table view has the same numbers")))]
     for v in ticks(lo, hi, 5):
         s.append("<line x1='%d' x2='%d' y1='%.1f' y2='%.1f' stroke='%s' stroke-width='1'/>" % (L, L + pw, Y(v), Y(v), GRID))
         s.append(t(L - 8, Y(v) + 4, px(v), 11, INK3, "end"))
@@ -181,19 +304,19 @@ def fan_svg(tm, fan_id):
              "stroke-linecap='round'/>" % (" ".join("%.1f,%.1f" % (X(j), Y(bands[j][2])) for j in range(n)), ACC))
     labels = []
     if target is not None:
-        tr = pl.get("target_r")
-        labels.append((target, "목표 %s%s" % (px(target), " (%gR)" % tr if tr else "")))
+        tr_ = pl.get("target_r")
+        labels.append((target, tr("목표 %s%s", "target %s%s") % (px(target), " (%gR)" % tr_ if tr_ else "")))
     if stop is not None:
-        labels.append((stop, "손절 %s" % px(stop)))
+        labels.append((stop, tr("손절 %s", "stop %s") % px(stop)))
     for v, name in labels:
         s.append("<line x1='%d' x2='%d' y1='%.1f' y2='%.1f' stroke='%s' stroke-width='1.5' stroke-dasharray='6 5'/>"
                  % (L, L + pw, Y(v), Y(v), INK))
         s.append(t(L + pw + 8, Y(v) + 4, name, 12, INK, "start", 700))
     if entry is not None:
         s.append("<circle cx='%.1f' cy='%.1f' r='5' fill='%s' stroke='#fff' stroke-width='2'/>" % (X(0), Y(entry), INK))
-        s.append(t(X(0) + 10, Y(entry) - 10, "진입 %s" % px(entry), 12, INK, "start", 700))
+        s.append(t(X(0) + 10, Y(entry) - 10, tr("진입 %s", "entry %s") % px(entry), 12, INK, "start", 700))
     s.append("<text x='%.1f' y='%.1f' font-size='12' fill='%s' font-weight='700'>%s</text>"
-             % (L + pw + 8, Y(bands[-1][2]) + 4, ACC, esc("중앙값 %s" % px(round(bands[-1][2])))))
+             % (L + pw + 8, Y(bands[-1][2]) + 4, ACC, esc(tr("중앙값 %s", "median %s") % px(round(bands[-1][2])))))
     s.append("<line x1='%d' x2='%d' y1='%d' y2='%d' stroke='%s'/>" % (L, L + pw, T + ph, T + ph, LINE))
     shown = []
     for j, tm_ in enumerate(times):
@@ -221,9 +344,11 @@ def touch_svg(mc):
     be = 1 / (1 + r) if r > 0 else None
     H, y, bh = 70, 28, 28
     s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (
-        W, H, esc("한쪽에 닿은 재생 중 목표 먼저 %s, 손절 먼저 %s" % (pct(share), pct(1 - share))))]
+        W, H, esc(tr("한쪽에 닿은 재생 중 목표 먼저 %s, 손절 먼저 %s", "Of the replays that touched a side: target first %s, "
+                     "stop first %s") % (pct(share), pct(1 - share))))]
     wa = W * share
-    segs = [(0, wa - 1, ACC, "목표 먼저 %s" % pct(share), "#fff"), (wa + 1, W - wa - 1, INK3, "손절 먼저 %s" % pct(1 - share), "#fff")]
+    segs = [(0, wa - 1, ACC, tr("목표 먼저 %s", "target first %s") % pct(share), "#fff"),
+            (wa + 1, W - wa - 1, INK3, tr("손절 먼저 %s", "stop first %s") % pct(1 - share), "#fff")]
     bx = W * be if be is not None else None
     for k, (x, w, col, label, tc) in enumerate(segs):
         if w <= 0:
@@ -238,7 +363,7 @@ def touch_svg(mc):
             s.append(t(x0, y + 18, label, 12, tc, "start", 700))
     if be is not None:
         s.append("<line x1='%.1f' x2='%.1f' y1='%d' y2='%d' stroke='%s' stroke-width='2'/>" % (bx, bx, y - 8, y + bh + 6, INK))
-        label = "본전 %s" % pct(be)
+        label = tr("본전 %s", "break-even %s") % pct(be)
         anchor = "middle"
         if bx < 40:
             anchor = "start"
@@ -251,45 +376,67 @@ def touch_svg(mc):
 
 def replay_section(tm, fan_id):
     mc = tm.get("mc") or {}
-    reps = mc.get("replays")
-    head = (tm.get("verdict") or "").split(":")[0].strip()
-    title = "남은 장 %s번 재생: %s" % (format(reps or 0, ","), head) if head else "남은 장 %s번 재생" % format(reps or 0, ",")
+    reps = format(mc.get("replays") or 0, ",")
+    if _LANG[0] == "en":
+        title = "Rest of the day replayed %s times" % reps
+        if mc.get("p_target") is not None and mc.get("p_stop") is not None:
+            title += ": target first %s, stop first %s" % (pct(mc["p_target"], 1), pct(mc["p_stop"], 1))
+    else:
+        head = (tm.get("verdict") or "").split(":")[0].strip()
+        title = "남은 장 %s번 재생: %s" % (reps, head) if head else "남은 장 %s번 재생" % reps
     out = ["<section><h3>%s</h3>" % esc(title)]
     pool = mc.get("pool_sessions")
     if pool:
-        out.append("<p class='sub'>지난 %s 거래일 (%s ~ %s) 의 같은 시각 5분봉을 뽑아 %s 까지 이어 붙인 경로입니다. "
-                   "예측이 아니라 그 거래일들의 움직임을 다시 쓴 것입니다.</p>"
-                   % (pool, esc(mc.get("pool_from") or "-"), esc(mc.get("pool_to") or "-"), esc(mc.get("until") or "-")))
+        out.append("<p class='sub'>%s</p>" % esc(tr(
+            "지난 %s 거래일 (%s ~ %s) 의 같은 시각 5분봉을 뽑아 %s 까지 이어 붙인 경로입니다. "
+            "예측이 아니라 그 거래일들의 움직임을 다시 쓴 것입니다.",
+            "Each path strings together five-minute bars drawn from the same time of day in the last %s sessions "
+            "(%s to %s), up to %s. Not a forecast: it reuses how those sessions moved.")
+            % (pool, mc.get("pool_from") or "-", mc.get("pool_to") or "-", mc.get("until") or "-")))
     svg, data = fan_svg(tm, fan_id)
     if svg:
-        out.append("<div class='legend'><span class='k area'></span>경로의 90%<span class='k area2'></span>가운데 절반"
-                   "<span class='k line'></span>중앙값<span class='k dash'></span>손절·목표</div>")
+        out.append("<div class='legend'><span class='k area'></span>%s<span class='k area2'></span>%s"
+                   "<span class='k line'></span>%s<span class='k dash'></span>%s</div>" % tuple(esc(x) for x in (
+                       tr("경로의 90%", "90% of paths"), tr("가운데 절반", "middle half"), tr("중앙값", "median"),
+                       tr("손절·목표", "stop and target"))))
         out.append("<div class='chart'>%s<div class='tip' hidden></div></div>%s" % (svg, data))
         rows = [(x, px(round(b[0])), px(round(b[1])), px(round(b[2])), px(round(b[3])), px(round(b[4])))
                 for x, b in zip(mc["band_times"], mc["bands"])]
-        out.append(details("가격 띠를 표로 보기 (경로 %s개)" % format(mc.get("band_paths") or 0, ","),
-                           table(["시각", "5%", "25%", "중앙값", "75%", "95%"], rows, "num")))
+        out.append(details(tr("가격 띠를 표로 보기 (경로 %s개)", "See the price band as a table (%s paths)")
+                           % format(mc.get("band_paths") or 0, ","),
+                           table([tr("시각", "Time"), "5%", "25%", tr("중앙값", "Median"), "75%", "95%"], rows, "num")))
     else:
-        out.append(skipped("재생 경로의 가격 띠가 파일에 없어 이 그림은 뺐습니다."))
+        out.append(skipped(tr("재생 경로의 가격 띠가 파일에 없어 이 그림은 뺐습니다.",
+                              "The file has no price band for the replays, so this chart is left out.")))
     bar = touch_svg(mc)
     if bar:
-        out.append("<div class='label'>한쪽에 닿은 재생 중 먼저 닿은 쪽</div><div class='chart'>%s</div>" % bar)
-        out.append("<p class='note'>모든 재생 기준: 목표 먼저 %s · 손절 먼저 %s · 둘 다 닿지 않음 %s. 비용 뺀 평균 %+.3fR.</p>"
-                   % (pct(mc.get("p_target") or 0, 1), pct(mc.get("p_stop") or 0, 1), pct(mc.get("p_neither") or 0, 1),
-                      float(mc.get("avg_R_net") or 0)))
+        out.append("<div class='label'>%s</div><div class='chart'>%s</div>"
+                   % (esc(tr("한쪽에 닿은 재생 중 먼저 닿은 쪽", "Of the replays that touched a side, which came first")), bar))
+        out.append("<p class='note'>%s</p>" % esc(tr(
+            "모든 재생 기준: 목표 먼저 %s · 손절 먼저 %s · 둘 다 닿지 않음 %s. 비용 뺀 평균 %+.3fR.",
+            "All replays: target first %s · stop first %s · neither %s. Average %+.3fR after costs.")
+            % (pct(mc.get("p_target") or 0, 1), pct(mc.get("p_stop") or 0, 1), pct(mc.get("p_neither") or 0, 1),
+               float(mc.get("avg_R_net") or 0))))
     if tm.get("verdict"):
-        out.append(quote("타임머신이 낸 판정 (파일 그대로)", tm["verdict"]))
+        text = tm["verdict"]
+        if _LANG[0] == "en" and tm.get("verdict_notes"):
+            text = " ".join([text] + list(tm["verdict_notes"]))
+        out.append(quote(as_printed(("타임머신이 낸 판정", "Time machine's verdict")), text))
     hist = tm.get("history") or {}
     if hist.get("triggered"):
         ci = hist.get("target_share_ci") or [None, None]
-        line = ("같은 규칙을 지난 %s 거래일에 다시 적용: 신호 %s번, 목표 %s · 손절 %s · 시간 청산 %s. 목표 비율 %s"
-                % (hist.get("sessions"), hist.get("triggered"), hist.get("target"), hist.get("stop"), hist.get("close"),
-                   pct(hist.get("target_share") or 0)))
+        line = tr("같은 규칙을 지난 %s 거래일에 다시 적용: 신호 %s번, 목표 %s · 손절 %s · 시간 청산 %s. 목표 비율 %s",
+                  "The same rule on the past %s sessions: %s signals, target %s · stop %s · flat-by exit %s. "
+                  "Target share %s") % (hist.get("sessions"), hist.get("triggered"), hist.get("target"), hist.get("stop"),
+                                        hist.get("close"), pct(hist.get("target_share") or 0))
         if ci[0] is not None:
-            line += " (95%% 구간 %s~%s)" % (pct(ci[0]), pct(ci[1]))
+            line += tr(" (95%% 구간 %s~%s)", " (95%% CI %s to %s)") % (pct(ci[0]), pct(ci[1]))
+        if _LANG[0] == "en" and hist.get("break_even_share") is not None:
+            line += "; break-even %s" % pct(hist["break_even_share"])
         out.append("<p class='note'>%s.</p>" % esc(line))
-    for note in tm.get("verdict_notes") or []:
-        out.append("<p class='note'>%s</p>" % esc(note))
+    if _LANG[0] != "en":
+        for note in tm.get("verdict_notes") or []:
+            out.append("<p class='note'>%s</p>" % esc(note))
     out.append("</section>")
     return "".join(out)
 
@@ -299,20 +446,23 @@ def replay_section(tm, fan_id):
 def limits_svg(limits):
     rows = sorted(limits, key=lambda r: r.get("shares") or 0)
     top = max([r.get("shares") or 0 for r in rows] + [1])
-    L, rh, bh = 96, 40, 20
-    bw = W - L - 120
+    L = max([96] + [text_w(limit_name(r.get("name")), 13) + 14 for r in rows])
+    rh, bh = 40, 20
+    bw = W - L - 140
     H = rh * len(rows) + 4
     s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (
-        W, H, esc("한도별로 살 수 있는 수량. 가장 작은 것이 수량을 정합니다"))]
+        W, H, esc(tr("한도별로 살 수 있는 수량. 가장 작은 것이 수량을 정합니다",
+                     "Shares each limit allows. The smallest one sets the size")))]
     for k, r in enumerate(rows):
         y = k * rh + 6
         bind = bool(r.get("binds"))
         w = max(bw * (r.get("shares") or 0) / float(top), 2)
         col = ACC if bind else MUTE
-        s.append(t(0, y + 15, r.get("name") or "", 13, INK if bind else INK2, "start", 700 if bind else 400))
+        name = limit_name(r.get("name"))
+        s.append(t(0, y + 15, name, 13, INK if bind else INK2, "start", 700 if bind else 400))
         s.append("<path d='M%d,%d h%.1f a4,4 0 0 1 4,4 v%d a4,4 0 0 1 -4,4 h-%.1f z' fill='%s'><title>%s</title></path>"
-                 % (L, y, max(w - 4, 0), bh - 8, max(w - 4, 0), col, esc("%s: %s주" % (r.get("name"), r.get("shares")))))
-        s.append(t(L + w + 8, y + 15, "%s주%s" % (format(r.get("shares") or 0, ","), " · 수량을 정함" if bind else ""),
+                 % (L, y, max(w - 4, 0), bh - 8, max(w - 4, 0), col, esc("%s: %s" % (name, shares(r.get("shares"))))))
+        s.append(t(L + w + 8, y + 15, shares(r.get("shares")) + (tr(" · 수량을 정함", " · sets the size") if bind else ""),
                    13, INK if bind else INK2, "start", 700 if bind else 400))
     s.append("</svg>")
     return "".join(s)
@@ -321,23 +471,36 @@ def limits_svg(limits):
 def size_section(sz):
     limits = sz.get("limits") or []
     qty = sz.get("qty")
-    bound = sz.get("bound_by") or ""
-    title = "수량 %s주: 한도 %d개 중 '%s' 이 정했습니다" % (format(qty or 0, ","), len(limits), bound) if limits else \
-        "수량 %s주" % format(qty or 0, ",")
+    bound = limit_name(sz.get("bound_by") or "")
+    if limits:
+        title = tr("수량 %s주: 한도 %d개 중 '%s' 이 정했습니다", "%s shares: of %d limits, '%s' set the size") % (
+            format(qty or 0, ","), len(limits), bound)
+    else:
+        title = shares(qty)
     out = ["<section><h3>%s</h3>" % esc(title)]
-    out.append("<p class='sub'>주당 위험 (진입가에서 손절가까지) 에 손절 때 비용을 더해, 거래당 최대 손실 안에 드는 만큼만 삽니다. "
-               "종목 한도, 주문 한도, 현금도 함께 재고 가장 작은 수량을 씁니다.</p>")
+    out.append("<p class='sub'>%s</p>" % esc(tr(
+        "주당 위험 (진입가에서 손절가까지) 에 손절 때 비용을 더해, 거래당 최대 손실 안에 드는 만큼만 삽니다. "
+        "종목 한도, 주문 한도, 현금도 함께 재고 가장 작은 수량을 씁니다.",
+        "Risk per share (entry to stop) plus the costs at the stop decides how many shares fit inside the max loss per "
+        "trade. The per-stock cap, the per-order cap and cash are checked too; the smallest count wins.")))
     if limits:
         out.append("<div class='chart'>%s</div>" % limits_svg(limits))
-        out.append(details("한도 계산을 표로 보기", table(
-            ["한도", "금액", "수량", "계산"],
-            [(r.get("name"), krx.won(r.get("krw") or 0), "%s주" % format(r.get("shares") or 0, ","), r.get("how") or "")
-             for r in sorted(limits, key=lambda r: r.get("shares") or 0)])))
+        ordered = sorted(limits, key=lambda r: r.get("shares") or 0)
+        if _LANG[0] == "en":
+            body = table(["Limit", "Amount", "Shares"],
+                         [(limit_name(r.get("name")), won(r.get("krw") or 0), shares(r.get("shares"))) for r in ordered])
+        else:
+            body = table(["한도", "금액", "수량", "계산"],
+                         [(r.get("name"), won(r.get("krw") or 0), shares(r.get("shares")), r.get("how") or "")
+                          for r in ordered])
+        out.append(details(tr("한도 계산을 표로 보기", "See the limits as a table"), body))
     else:
-        out.append(skipped("한도 표가 파일에 없어 그림은 뺐습니다 (수량 계산을 다시 돌리면 생깁니다)."))
+        out.append(skipped(tr("한도 표가 파일에 없어 그림은 뺐습니다 (수량 계산을 다시 돌리면 생깁니다).",
+                              "The file has no limits table, so the chart is left out (rerun the sizing to get one).")))
     if sz.get("stop_slippage_per_share"):
-        out.append("<p class='note'>손절 때 호가창 밀림을 주당 %.1f원으로 어림해 손실에 넣었습니다.</p>"
-                   % float(sz["stop_slippage_per_share"]))
+        out.append("<p class='note'>%s</p>" % esc(tr("손절 때 호가창 밀림을 주당 %.1f원으로 어림해 손실에 넣었습니다.",
+                                                     "Order-book slippage at the stop, estimated at KRW %.1f a share, "
+                                                     "is included in the loss.") % float(sz["stop_slippage_per_share"])))
     out.append("</section>")
     return "".join(out)
 
@@ -348,16 +511,20 @@ def risk_section(res):
     verdict = res.get("verdict") or "-"
     reasons, warns, info = res.get("reasons") or [], res.get("warnings") or [], res.get("info") or []
     if verdict == "PASS":
-        title = "위험 점검 PASS: 막는 이유 없음, 주의 %d건" % len(warns)
+        title = tr("위험 점검 PASS: 막는 이유 없음, 주의 %d건" % len(warns),
+                   "Risk check PASS: nothing blocks it, %s" % plural(len(warns), "warning"))
     else:
-        title = "위험 점검 %s: 막는 이유 %d개" % (verdict, len(reasons))
+        title = tr("위험 점검 %s: 막는 이유 %d개" % (verdict, len(reasons)),
+                   "Risk check %s: %s" % (verdict, plural(len(reasons), "blocking reason")))
     out = ["<section><h3>%s</h3>" % esc(title)]
     badge = "<span class='badge %s'>%s %s</span>" % ("pass" if verdict == "PASS" else "block",
                                                      "✓" if verdict == "PASS" else "✕", esc(verdict))
     out.append("<p>%s</p>" % badge)
-    for label, items in (("막는 이유", reasons), ("주의", warns), ("확인한 것", info)):
+    for label, items in ((("막는 이유", "Blocking reasons"), reasons), (("주의", "Warnings"), warns),
+                         (("확인한 것", "Checked"), info)):
         if items:
-            out.append("<div class='label'>%s</div><ul>%s</ul>" % (esc(label), "".join("<li>%s</li>" % esc(x) for x in items)))
+            name = label[0] if _LANG[0] != "en" else as_printed(label)
+            out.append("<div class='label'>%s</div><ul>%s</ul>" % (esc(name), "".join("<li>%s</li>" % esc(x) for x in items)))
     out.append("</section>")
     return "".join(out)
 
@@ -377,6 +544,13 @@ def journal_module():
 
 
 REASONS = {"stop": "손절", "target": "목표", "flat": "청산 시각", "gap": "갭", "manual": "직접"}
+REASONS_EN = {"stop": "stop", "target": "target", "flat": "flat-by time", "gap": "gap", "manual": "by hand"}
+
+
+def reason_text(code):
+    if not code:
+        return ""
+    return tr(REASONS.get(code, code), REASONS_EN.get(code, code))
 
 
 def journal_section(rows, cfg):
@@ -384,32 +558,229 @@ def journal_section(rows, cfg):
         return ""
     jm = journal_module()
     s, ev = jm.summarize(rows, cfg)
-    by_id = {r["id"]: r for r in rows if r.get("id")}
     if s.get("closed"):
-        title = "거래 일지: 닫힌 거래 %d건, 비용 뺀 손익 %s" % (s["closed"], signed_won(s.get("pnl_net") or 0))
+        title = tr("거래 일지: 닫힌 거래 %d건, 비용 뺀 손익 %s" % (s["closed"], signed_won(s.get("pnl_net") or 0)),
+                   "Journal: %s, %s after costs" % (plural(s["closed"], "closed trade"), signed_won(s.get("pnl_net") or 0)))
         if s.get("avg_R_net") is not None:
-            title += " (평균 %+.2fR)" % s["avg_R_net"]
+            title += tr(" (평균 %+.2fR)", " (average %+.2fR)") % s["avg_R_net"]
     else:
-        title = "거래 일지: 열린 거래 %d건" % s.get("open", 0)
+        title = tr("거래 일지: 열린 거래 %d건" % s.get("open", 0), "Journal: %s" % plural(s.get("open", 0), "open trade"))
     out = ["<section><h3>%s</h3>" % esc(title)]
-    body = []
-    for e in ev:
-        r = by_id.get(e["id"], {})
+    if len(rows) > 12:
+        out.append(details(tr("거래 %d건을 표로 보기", "See all %d trades as a table") % len(rows), journal_table(rows, cfg)))
+    else:
+        out.append(journal_table(rows, cfg))
+    if s.get("closed", 0) < 20:
+        out.append("<p class='note'>%s</p>" % esc(tr(
+            "거래 몇 건으로는 규칙이 좋은지 나쁜지 알 수 없습니다. 재생과 실험실이 여러 거래일로 따집니다.",
+            "A few trades cannot tell you whether the rule is good. The replays and the lab test it over many sessions.")))
+    out.append("</section>")
+    return "".join(out)
+
+
+def week_of(day):
+    d = datetime.date.fromisoformat(day)
+    return d - datetime.timedelta(days=d.weekday())
+
+
+def closed_in_order(rows, cfg):
+    """닫혔고 R 을 잴 수 있는 거래를 날짜·진입 시각 순으로: [(줄, 평가)]."""
+    jm = journal_module()
+    pairs = [(r, jm.evaluate(r, cfg)) for r in rows]
+    pairs = [(r, e) for r, e in pairs if e["closed"] and e.get("R_net") is not None]
+    return sorted(pairs, key=lambda x: (x[0].get("date") or "", x[0].get("entry_time") or ""))
+
+
+def cum_svg(pairs):
+    """비용 뺀 R 누적: 모든 거래 (초록) 와 어긴 것 없는 거래만 (회색)."""
+    n = len(pairs)
+    allc, clean = [0.0], [0.0]
+    for _, e in pairs:
+        allc.append(allc[-1] + e["R_net"])
+        clean.append(clean[-1] + (0.0 if e["flags"] else e["R_net"]))
+    lo, hi = r_range(allc + clean)
+    L, Rm, T, B, H = 46, 170, 12, 30, 260
+    pw, ph = W - L - Rm, H - T - B
+
+    def X(i):
+        return L + pw * i / float(n)
+
+    def Y(v):
+        return T + ph * (hi - v) / float(hi - lo)
+    sv = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (
+        W, H, esc(tr("거래마다 더한 비용 뺀 R", "Cumulative R after costs, trade by trade")))]
+    for v in ticks(lo, hi, 5):
+        sv.append("<line x1='%d' x2='%d' y1='%.1f' y2='%.1f' stroke='%s'/>" % (L, L + pw, Y(v), Y(v), GRID))
+        sv.append(t(L - 8, Y(v) + 4, "%g" % (v + 0.0), 11, INK3, "end"))
+    sv.append("<line x1='%d' x2='%d' y1='%.1f' y2='%.1f' stroke='%s' stroke-width='1.5' stroke-dasharray='6 5'/>"
+              % (L, L + pw, Y(0), Y(0), INK))
+    for series, col in ((clean, INK3), (allc, ACC)):
+        sv.append("<polyline points='%s' fill='none' stroke='%s' stroke-width='2' stroke-linejoin='round' "
+                  "stroke-linecap='round'/>" % (" ".join("%.1f,%.1f" % (X(i), Y(v)) for i, v in enumerate(series)), col))
+    for i, (r, e) in enumerate(pairs, 1):
+        tip = "%s %s: %+.2fR%s" % (r.get("date"), r.get("entry_time") or "", e["R_net"],
+                                   (" (" + "; ".join(flag_text(f) for f in e["flags"]) + ")") if e["flags"] else "")
+        hollow = bool(e["flags"])
+        sv.append("<circle cx='%.1f' cy='%.1f' r='%s' fill='%s' stroke='%s' stroke-width='%s'><title>%s</title></circle>"
+                  % (X(i), Y(allc[i]), "4" if hollow else "2.5", "#fff" if hollow else ACC, ACC, "2" if hollow else "0",
+                     esc(tip)))
+    ends = sorted([(Y(allc[-1]), tr("모든 거래 %+.1fR", "all trades %+.1fR") % allc[-1], ACC),
+                   (Y(clean[-1]), tr("어긴 것 없는 거래만 %+.1fR", "rule-following only %+.1fR") % clean[-1], INK2)])
+    if abs(ends[0][0] - ends[1][0]) < 16:
+        ends[1] = (ends[0][0] + 16, ends[1][1], ends[1][2])
+    for y, label, col in ends:
+        sv.append(t(L + pw + 8, y + 4, label, 12, col if col != ACC else INK, "start", 700))
+    sv.append("<line x1='%d' x2='%d' y1='%d' y2='%d' stroke='%s'/>" % (L, L + pw, T + ph, T + ph, LINE))
+    for i in ticks(0, n, 6):
+        sv.append(t(X(i), T + ph + 18, "%d" % i, 11, INK3, "middle"))
+    sv.append("</svg>")
+    return "".join(sv), allc[-1], clean[-1]
+
+
+def weeks_svg(pairs):
+    """주마다 거래 수 (연한 회색) 와 그중 어긴 것이 있는 거래 (초록)."""
+    by = {}
+    for r, e in pairs:
+        w = week_of(r["date"])
+        a, b = by.get(w, (0, 0))
+        by[w] = (a + 1, b + (1 if e["flags"] else 0))
+    weeks = sorted(by)
+    top = max(a for a, _ in by.values())
+    L, T, B, H = 30, 14, 30, 190
+    pw, ph = W - L - 10, H - T - B
+    slot = pw / float(len(weeks))
+    bw = min(34.0, slot * 0.7)
+
+    def Y(v):
+        return T + ph * (1 - v / float(top))
+    sv = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (
+        W, H, esc(tr("주마다 거래 수와 어긴 것이 있는 거래 수", "Trades per week and trades that broke a rule")))]
+    for v in ticks(0, top, 4):
+        sv.append("<line x1='%d' x2='%d' y1='%.1f' y2='%.1f' stroke='%s'/>" % (L, L + pw, Y(v), Y(v), GRID))
+        sv.append(t(L - 6, Y(v) + 4, "%g" % v, 11, INK3, "end"))
+    for k, w in enumerate(weeks):
+        a, b = by[w]
+        x = L + slot * k + (slot - bw) / 2.0
+        label = tr("%s 주: 거래 %d건, 어긴 것 있음 %d건", "week of %s: %d trades, %d broke a rule") % (w.strftime("%m-%d"), a, b)
+        sv.append("<rect x='%.1f' y='%.1f' width='%.1f' height='%.1f' rx='4' fill='%s'><title>%s</title></rect>"
+                  % (x, Y(a), bw, T + ph - Y(a), LINE, esc(label)))
+        if b:
+            sv.append("<rect x='%.1f' y='%.1f' width='%.1f' height='%.1f' rx='4' fill='%s'><title>%s</title></rect>"
+                      % (x + 4, Y(b), bw - 8, T + ph - Y(b), ACC, esc(label)))
+        if k % max(1, len(weeks) // 7) == 0:
+            sv.append(t(x + bw / 2.0, T + ph + 18, w.strftime("%m-%d"), 11, INK3, "middle"))
+    sv.append("<line x1='%d' x2='%d' y1='%d' y2='%d' stroke='%s'/>" % (L, L + pw, T + ph, T + ph, LINE))
+    sv.append("</svg>")
+    return "".join(sv)
+
+
+def costs_svg(s):
+    """비용 전 손익 -> 낸 비용 -> 비용 뺀 손익 (원)."""
+    g, c, n = float(s.get("pnl_gross") or 0), float(s.get("costs") or 0), float(s.get("pnl_net") or 0)
+    lo, hi = min(0.0, g, n, g - c), max(0.0, g, n)
+    pad = (hi - lo) * 0.12 or 1
+    lo, hi = lo - (pad if lo < 0 else 0), hi + pad
+    L, T, B, H = 70, 26, 50, 240
+    pw, ph = W - L - 20, H - T - B
+    bw = pw / 3.0 * 0.5
+
+    def Y(v):
+        return T + ph * (hi - v) / float(hi - lo)
+    sv = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (
+        W, H, esc(tr("비용 전 손익, 낸 비용, 비용 뺀 손익", "Profit before costs, costs paid, profit after costs")))]
+    for v in ticks(lo, hi, 4):
+        sv.append("<line x1='%d' x2='%d' y1='%.1f' y2='%.1f' stroke='%s'/>" % (L, L + pw, Y(v), Y(v), GRID))
+        sv.append(t(L - 8, Y(v) + 4, format(int(round(v)), ","), 11, INK3, "end"))
+    sv.append("<line x1='%d' x2='%d' y1='%.1f' y2='%.1f' stroke='%s' stroke-width='1.5' stroke-dasharray='6 5'/>"
+              % (L, L + pw, Y(0), Y(0), INK))
+    bars = [(tr("비용 전 손익", "before costs"), 0.0, g, INK3), (tr("낸 비용", "costs paid"), g, g - c, MUTE),
+            (tr("비용 뺀 손익", "after costs"), 0.0, n, ACC)]
+    for k, (name, a, b, col) in enumerate(bars):
+        x = L + pw / 3.0 * k + (pw / 3.0 - bw) / 2.0
+        y0, y1 = min(Y(a), Y(b)), max(Y(a), Y(b))
+        value = signed_won(b - a) if k == 1 else signed_won(b)
+        sv.append("<rect x='%.1f' y='%.1f' width='%.1f' height='%.1f' rx='4' fill='%s'><title>%s</title></rect>"
+                  % (x, y0, bw, max(y1 - y0, 1), col, esc("%s %s" % (name, value))))
+        below = (b - a) < 0           # 음수 막대는 숫자를 막대 아래에 (0 선과 겹치지 않게)
+        sv.append(t(x + bw / 2.0, y1 + 16 if below else y0 - 8, value, 12, INK, "middle", 700))
+        sv.append(t(x + bw / 2.0, T + ph + 40, name, 12, INK2, "middle"))
+        if k == 0:
+            sv.append("<line x1='%.1f' x2='%.1f' y1='%.1f' y2='%.1f' stroke='%s' stroke-dasharray='2 3'/>"
+                      % (x + bw, x + pw / 3.0 + (pw / 3.0 - bw) / 2.0, Y(g), Y(g), INK3))
+    sv.append("</svg>")
+    return "".join(sv)
+
+
+def journal_table(pairs_or_rows, cfg):
+    jm = journal_module()
+    out = []
+    for r in pairs_or_rows:
+        e = jm.evaluate(r, cfg)
         entry = "%s (%s)" % (px(r.get("entry_price")), r.get("entry_time") or "-")
         if r.get("plan_entry"):
-            entry += ", 계획 %s" % px(r["plan_entry"])
+            entry += tr(", 계획 %s", ", plan %s") % px(r["plan_entry"])
         if e.get("closed"):
-            ex = "%s (%s, %s)" % (px(r.get("exit_price")), r.get("exit_time") or "-",
-                                  REASONS.get(r.get("reason"), r.get("reason") or "-"))
+            ex = "%s (%s)" % (px(r.get("exit_price")), ", ".join(x for x in (r.get("exit_time"), reason_text(r.get("reason"))) if x))
             pnl = signed_won(e.get("pnl_net") or 0)
             rr = "%+.2f" % e["R_net"] if e.get("R_net") is not None else "-"
         else:
-            ex, pnl, rr = "열림", "-", "-"
-        body.append((r.get("date") or "-", "%s %s" % (r.get("symbol") or "", r.get("name") or ""), "%s주" % r.get("qty"),
-                     entry, ex, pnl, rr, "; ".join(e.get("flags") or []) or "없음"))
-    out.append(table(["날짜", "종목", "수량", "진입", "청산", "비용 뺀 손익", "R (비용 뺀)", "어긴 것"], body, "num"))
-    if s.get("closed", 0) < 20:
-        out.append("<p class='note'>거래 몇 건으로는 규칙이 좋은지 나쁜지 알 수 없습니다. 재생과 실험실이 여러 거래일로 따집니다.</p>")
+            ex, pnl, rr = tr("열림", "open"), "-", "-"
+        out.append((r.get("date") or "-", "%s %s" % (r.get("symbol") or "", stock_name(r.get("name"))),
+                    shares(r.get("qty")), entry, ex, pnl, rr,
+                    "; ".join(flag_text(f) for f in e.get("flags") or []) or tr("없음", "none")))
+    return table([tr("날짜", "Date"), tr("종목", "Stock"), tr("수량", "Qty"), tr("진입", "Entry"), tr("청산", "Exit"),
+                  tr("비용 뺀 손익", "P&L after costs"), tr("R (비용 뺀)", "R after costs"), tr("어긴 것", "Broken rules")],
+                 out, "num")
+
+
+def journal_trend_section(rows, cfg, example=False):
+    """닫힌 거래가 MIN_TREND 건 이상이면 추이 그림 셋. 아니면 빈 글."""
+    pairs = closed_in_order(rows, cfg)
+    if len(pairs) < MIN_TREND:
+        return ""
+    jm = journal_module()
+    s, _ = jm.summarize(rows, cfg)
+    svg, total, clean = cum_svg(pairs)
+    broke = [e for _, e in pairs if e["flags"]]
+    prefix = tr("예시 일지 (합성)", "Example journal (synthetic)") if example else tr("거래 일지 추이", "Journal over time")
+    title = tr("%s %d건: 비용 뺀 R 합계 %+.1f, 어긴 것이 있는 %d건이 그중 %+.1f",
+               "%s, %d trades: %+.1fR after costs in total; the %d trades that broke a rule account for %+.1fR") % (
+        prefix, len(pairs), total, len(broke), total - clean)
+    out = ["<section><h2>%s</h2>" % esc(title)]
+    if example:
+        out.append("<div class='box'>%s</div>" % esc(tr(NOTE_EXAMPLE,
+            "The example journal is synthetic. Each trade is one the time machine got by applying the same rule to "
+            "past sessions; six late entries, two ignored stops and one missed flat-by time were mixed in on purpose. "
+            "These are not real trades.")))
+    out.append("<h3>%s</h3>" % esc(tr("거래마다 더한 비용 뺀 R", "Cumulative R after costs, trade by trade")))
+    out.append("<p class='sub'>%s</p>" % esc(tr("가로축은 거래 순서(날짜순), 세로축은 그때까지 더한 R 입니다. 점에 마우스를 올리면 그 거래가 나옵니다.",
+                                                 "Across: trades in date order. Up: R added up so far. Hover a dot to see the trade.")))
+    out.append("<div class='legend'><span class='k line'></span>%s<span class='k line grey'></span>%s</div>" % (
+        esc(tr("모든 거래 (빈 점은 어긴 것이 있는 거래)", "all trades (hollow dots broke a rule)")),
+        esc(tr("어긴 것 없는 거래만 더함", "only trades that followed the rules"))))
+    out.append("<div class='chart'>%s</div>" % svg)
+    items = [(tr("늦은 진입", "Late entries"), s.get("late", {}).get("count", 0),
+              tr("신호 %d분 뒤 넘어 산 것", "bought more than %d min after the signal") % journal_module().LATE_MINUTES),
+             (tr("손절 어김", "Stops ignored"), s.get("stop_breaches", {}).get("count", 0),
+              tr("더 잃은 돈 %s", "%s extra loss") % won(s.get("stop_breaches", {}).get("extra_loss", 0))),
+             (tr("청산 시각 넘김", "Flat-by missed"), s.get("flat_violations", 0), tr("정리 시각 뒤에 판 것", "sold after the flat-by time")),
+             (tr("수량 초과", "Oversized"), s.get("oversize", 0), tr("최대 손실 한도를 넘는 수량", "more shares than the max loss allows"))]
+    out.append("<div class='tiles'>%s</div>" % "".join(
+        "<div class='tile'><div class='tl'>%s</div><div class='tv'>%s</div><div class='ts'>%s</div></div>"
+        % (esc(a), esc(tr("%d건", "%d") % b), esc(c)) for a, b, c in items))
+    out.append("<h3>%s</h3>" % esc(tr("주마다 거래 수, 그중 어긴 것이 있는 거래", "Trades per week, and those that broke a rule")))
+    out.append("<div class='legend'><span class='k bar light'></span>%s<span class='k bar'></span>%s</div>" % (
+        esc(tr("거래", "trades")), esc(tr("어긴 것이 있는 거래", "broke a rule"))))
+    out.append("<div class='chart'>%s</div>" % weeks_svg(pairs))
+    if s.get("closed"):
+        share = (float(s["costs"]) / s["pnl_gross"]) if s.get("pnl_gross") and s["pnl_gross"] > 0 else None
+        head = tr("비용이 가져간 돈 %s", "Costs took %s") % won(s.get("costs") or 0)
+        if share is not None:
+            head += tr(" (비용 전 이익의 %s)", " (%s of the profit before costs)") % pct(share)
+        out.append("<h3>%s</h3>" % esc(head))
+        out.append("<div class='chart'>%s</div>" % costs_svg(s))
+    if example:             # 본인 일지는 위 거래 일지 절에 표가 이미 있다
+        out.append(details(tr("거래 %d건을 표로 보기", "See all %d trades as a table") % len(rows), journal_table(rows, cfg)))
     out.append("</section>")
     return "".join(out)
 
@@ -436,33 +807,40 @@ def lab_svg(lab):
 
     def X(v):
         return L + pw * (v - lo) / float(hi - lo)
-    rows_y = [92, 170, 236]
-    H = 300
-    s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (W, H, esc("규칙별 비용 뺀 평균 R 과 고른 규칙의 성적"))]
-    for v in ticks(lo, hi, 5):
-        s.append("<line x1='%.1f' x2='%.1f' y1='4' y2='262' stroke='%s'/>" % (X(v), X(v), GRID))
-        s.append(t(X(v), 282, "%g" % (v + 0.0), 11, INK3, "middle"))
-    s.append("<line x1='%.1f' x2='%.1f' y1='4' y2='262' stroke='%s' stroke-width='1.5' stroke-dasharray='6 5'/>"
-             % (X(0), X(0), INK))
-    s.append(t(X(0) + 6, 16, "0 보다 큰 쪽 (남는 규칙)", 11, INK2))
-    s.append(t(L, 16, "전 기간, 거래가 난 규칙 %d개 (점 하나가 규칙 하나)" % len(vals), 13, INK, "start", 700))
     placed = []
     for v in vals:
         level = 0
         while any(abs(X(v) - X(u)) < 11 and lv == level for u, lv in placed):
             level += 1
         placed.append((v, level))
-        s.append("<circle cx='%.1f' cy='%.1f' r='5' fill='%s' stroke='#fff' stroke-width='2'><title>%s</title></circle>"
-                 % (X(v), rows_y[0] - level * 11, INK2, esc("%+.3fR" % v)))
+    step = 10
+    base = 40 + step * max(lv for _, lv in placed)
+    rows_y = [base, base + 78, base + 144]
+    axis = base + 170
+    H = axis + 38
+    s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (W, H, esc(tr(
+        "규칙별 비용 뺀 평균 R 과 고른 규칙의 성적", "Average R after costs per rule, and how the picked rules did")))]
+    for v in ticks(lo, hi, 5):
+        s.append("<line x1='%.1f' x2='%.1f' y1='4' y2='%d' stroke='%s'/>" % (X(v), X(v), axis, GRID))
+        s.append(t(X(v), axis + 20, "%g" % (v + 0.0), 11, INK3, "middle"))
+    s.append("<line x1='%.1f' x2='%.1f' y1='4' y2='%d' stroke='%s' stroke-width='1.5' stroke-dasharray='6 5'/>"
+             % (X(0), X(0), axis, INK))
+    s.append(t(X(0) + 6, 16, tr("0 보다 큰 쪽 (남는 규칙)", "above 0 (rules that make money)"), 11, INK2))
+    s.append(t(L, 16, tr("전 기간, 거래가 난 규칙 %d개 (점 하나가 규칙 하나)",
+                         "Whole period, %d rules that traded (one dot per rule)") % len(vals), 13, INK, "start", 700))
+    for v, level in placed:
+        s.append("<circle cx='%.1f' cy='%.1f' r='4.5' fill='%s' stroke='#fff' stroke-width='1.5'><title>%s</title></circle>"
+                 % (X(v), rows_y[0] - level * step, INK2, esc("%+.3fR" % v)))
     if oos.get("chosen_train_avg_R_net") is not None:
         v = oos["chosen_train_avg_R_net"]
-        s.append(t(L, rows_y[1] - 22, "고른 규칙, 고를 때 (학습 기간 평균)", 13, INK, "start", 700))
+        s.append(t(L, rows_y[1] - 22, tr("고른 규칙, 고를 때 (학습 기간 평균)", "Picked rules, when picked (train average)"),
+                   13, INK, "start", 700))
         s.append("<circle cx='%.1f' cy='%d' r='6' fill='#fff' stroke='%s' stroke-width='2.5'/>" % (X(v), rows_y[1], ACC))
         s.append(t(X(v) + 12, rows_y[1] + 4, "%+.3f" % v, 12, INK))
     if oos.get("avg_R_net") is not None:
         v = oos["avg_R_net"]
-        s.append(t(L, rows_y[2] - 22, "고른 규칙, 확인할 때 (시험 기간 %d건%s)" % (
-            oos.get("trades") or 0, ", 95% 구간" if oos.get("ci") else ""), 13, INK, "start", 700))
+        s.append(t(L, rows_y[2] - 22, tr("고른 규칙, 확인할 때 (시험 기간 %d건%s)", "Picked rules, when checked (%d test trades%s)")
+                   % (oos.get("trades") or 0, tr(", 95% 구간", ", 95% CI") if oos.get("ci") else ""), 13, INK, "start", 700))
         end = X(v)
         if oos.get("ci"):
             a, b = oos["ci"]
@@ -472,7 +850,133 @@ def lab_svg(lab):
             end = X(b)
         s.append("<circle cx='%.1f' cy='%d' r='6' fill='%s' stroke='#fff' stroke-width='2'/>" % (X(v), rows_y[2], ACC))
         s.append(t(end + 10, rows_y[2] + 4, "%+.3f" % v, 12, INK))
-    s.append("<line x1='%d' x2='%d' y1='262' y2='262' stroke='%s'/>" % (L, L + pw, LINE))
+    s.append("<line x1='%d' x2='%d' y1='%d' y2='%d' stroke='%s'/>" % (L, L + pw, axis, axis, LINE))
+    s.append("</svg>")
+    return "".join(s)
+
+
+def zero_axis(s, X, lo, hi, y0, y1, label_y):
+    """눈금선, 눈금 글자, 0 의 점선."""
+    for v in ticks(lo, hi, 5):
+        s.append("<line x1='%.1f' x2='%.1f' y1='%d' y2='%d' stroke='%s'/>" % (X(v), X(v), y0, y1, GRID))
+        s.append(t(X(v), label_y, "%g" % (v + 0.0), 11, INK3, "middle"))
+    s.append("<line x1='%.1f' x2='%.1f' y1='%d' y2='%d' stroke='%s' stroke-width='1.5' stroke-dasharray='6 5'/>"
+             % (X(0), X(0), y0, y1, INK))
+
+
+def r_range(vals):
+    lo, hi = min(vals + [0.0]), max(vals + [0.0])
+    pad = (hi - lo) * 0.08 or 0.1
+    return lo - pad, hi + pad
+
+
+def folds_svg(folds, variants=None):
+    """워크포워드마다 고른 규칙의 학습 평균 R (빈 점) 과 시험 평균 R (찬 점)."""
+    rows = [f for f in folds if f.get("rule") and f.get("train_avg_R_net") is not None
+            and f.get("test_avg_R_net") is not None]
+    if not rows:
+        return None
+    lo, hi = r_range([f["train_avg_R_net"] for f in rows] + [f["test_avg_R_net"] for f in rows])
+    right = [tr("%+.3f, %d건", "%+.3f, %d trades") % (f["test_avg_R_net"], f.get("test_trades") or 0) for f in rows]
+    L, Rm, top, rh = 250, max([96] + [text_w(x, 12) + 24 for x in right]), 34, 50
+    pw = W - L - Rm
+    H = top + rh * len(rows) + 28
+
+    def X(v):
+        return L + pw * (v - lo) / float(hi - lo)
+    s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (
+        W, H, esc(tr("워크포워드마다 고를 때와 확인할 때의 비용 뺀 평균 R", "Train and test average R after costs per round")))]
+    zero_axis(s, X, lo, hi, top - 8, top + rh * len(rows), top + rh * len(rows) + 18)
+    s.append("<circle cx='%d' cy='10' r='5' fill='#fff' stroke='%s' stroke-width='2.5'/>" % (L + 6, ACC))
+    s.append(t(L + 16, 14, tr("고를 때 (학습 기간)", "when picked (train)"), 12, INK2))
+    s.append("<circle cx='%d' cy='10' r='5' fill='%s'/>" % (L + 176, ACC))
+    s.append(t(L + 186, 14, tr("확인할 때 (시험 기간)", "when checked (test)"), 12, INK2))
+    for i, f in enumerate(rows):
+        y = top + rh * i + rh / 2.0
+        a, b = f["train_avg_R_net"], f["test_avg_R_net"]
+        s.append(t(0, y - 6, tr("%s ~ %s", "%s to %s") % tuple(f.get("test") or ["-", "-"]), 11, INK3))
+        s.append(t(0, y + 11, rule_name(f["rule"], variants), 12, INK))
+        s.append("<line x1='%.1f' x2='%.1f' y1='%.1f' y2='%.1f' stroke='%s' stroke-width='2'/>" % (X(a), X(b), y, y, MUTE))
+        s.append("<circle cx='%.1f' cy='%.1f' r='6' fill='#fff' stroke='%s' stroke-width='2.5'><title>%s</title></circle>"
+                 % (X(a), y, ACC, esc(tr("고를 때 %+.3f", "when picked %+.3f") % a)))
+        s.append("<circle cx='%.1f' cy='%.1f' r='6' fill='%s' stroke='#fff' stroke-width='2'><title>%s</title></circle>"
+                 % (X(b), y, ACC, esc(tr("확인할 때 %+.3f (%d건)", "when checked %+.3f (%d trades)") % (b, f.get("test_trades") or 0))))
+        s.append(t(L + pw + 12, y + 4, right[i], 12, INK))
+    s.append("</svg>")
+    return "".join(s)
+
+
+def stop_label(v):
+    if v.get("stop") == "pct":
+        return tr("진입가 아래 %g%%", "%g%% below entry") % v.get("pct", 0)
+    return {"or_mid": tr("범위 중간값", "range midpoint"), "or_low": tr("범위 저가", "range low")}.get(v.get("stop"), str(v.get("stop")))
+
+
+def knob_dims():
+    """규칙을 이루는 선택 다섯: (열쇠, 이름, 값 -> 글)."""
+    return [("or_minutes", tr("시가 범위", "Opening range"), lambda v: tr("%d분", "%d min") % v["or_minutes"]),
+            ("stop", tr("손절", "Stop"), stop_label),
+            ("target_r", tr("목표", "Target"), lambda v: "%gR" % v["target_r"] if v.get("target_r") else tr("목표 없음", "none")),
+            ("vol_x", tr("거래량 조건", "Volume filter"),
+             lambda v: tr("범위 평균의 %g배 이상", "%gx the range average") % v["vol_x"] if v.get("vol_x") else tr("없음", "none")),
+            ("cost_filter", tr("비용 필터", "Cost filter"), lambda v: tr("켬", "on") if v.get("cost_filter") else tr("끔", "off"))]
+
+
+def knob_groups(table_):
+    """[(이름, [(값 글, [비용 뺀 평균 R, ...], [규칙 이름, ...])])]: 값이 둘 이상인 선택만."""
+    traded = [r for r in table_ if r.get("trades") and r.get("avg_R_net") is not None and r.get("variant")]
+    out = []
+    for key, title, fmt in knob_dims():
+        order, groups = [], {}
+        for r in traded:
+            k = r["variant"].get(key)
+            if k not in groups:
+                order.append(k)
+                groups[k] = (fmt(r["variant"]), [], [])
+            groups[k][1].append(r["avg_R_net"])
+            groups[k][2].append(rule_name(r.get("rule") or "", {r.get("rule"): r["variant"]}))
+        if len(order) > 1:
+            out.append((title, [groups[k] for k in order]))
+    return out
+
+
+def knobs_svg(groups):
+    vals = [v for _, rows in groups for _, vs, _ in rows for v in vs]
+    if not vals:
+        return None
+    lo, hi = r_range(vals)
+    L, Rm, rh, gh, top = 200, 104, 34, 24, 6
+    pw = W - L - Rm
+    n_rows = sum(len(rows) for _, rows in groups)
+    bottom = top + gh * len(groups) + rh * n_rows
+    H = bottom + 26
+
+    def X(v):
+        return L + pw * (v - lo) / float(hi - lo)
+    s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (
+        W, H, esc(tr("규칙을 이루는 선택별 비용 뺀 평균 R", "Average R after costs by rule setting")))]
+    zero_axis(s, X, lo, hi, top, bottom, bottom + 18)
+    y = top
+    for title, rows in groups:
+        s.append(t(0, y + 16, title, 13, INK, "start", 700))
+        y += gh
+        for label, vs, names in rows:
+            cy = y + rh / 2.0
+            s.append(t(14, cy + 4, label, 12, INK2))
+            lanes = {}
+            for v, nm in sorted(zip(vs, names)):
+                # 가까운 점은 위아래 줄로 비켜 놓는다 (겹쳐 하나로 보이지 않게)
+                for dy in (0, -7, 7, -14, 14):
+                    if all(abs(X(v) - x) >= 9 for x in lanes.get(dy, [])):
+                        break
+                lanes.setdefault(dy, []).append(X(v))
+                s.append("<circle cx='%.1f' cy='%.1f' r='3.5' fill='%s' stroke='#fff' stroke-width='1'><title>%s</title></circle>"
+                         % (X(v), cy + dy, INK3, esc("%s: %+.3f" % (nm, v))))
+            m = sum(vs) / float(len(vs))
+            s.append("<rect x='%.1f' y='%.1f' width='3' height='16' rx='1.5' fill='%s'><title>%s</title></rect>"
+                     % (X(m) - 1.5, cy - 8, ACC, esc(tr("평균 %+.3f (규칙 %d개)", "mean %+.3f (%d rules)") % (m, len(vs)))))
+            s.append(t(L + pw + 10, cy + 4, tr("평균 %+.2f", "mean %+.2f") % m, 12, INK))
+            y += rh
     s.append("</svg>")
     return "".join(s)
 
@@ -480,37 +984,75 @@ def lab_svg(lab):
 def lab_section(lab):
     oos, st = lab.get("oos") or {}, lab.get("settings") or {}
     table_ = lab.get("table") or []
+    variants = {r.get("rule"): r["variant"] for r in table_ if r.get("variant")}
     idle = [r for r in table_ if not r.get("trades")]
     if oos.get("trades"):
-        title = "실험실: 고른 규칙의 시험 기간 평균 %+.3fR (비용 뺀)" % oos["avg_R_net"]
+        title = tr("실험실: 고른 규칙의 시험 기간 평균 %+.3fR (비용 뺀)",
+                   "Strategy lab: the picked rules averaged %+.3fR after costs in the test periods") % oos["avg_R_net"]
     else:
-        title = "실험실: 시험 기간 거래가 없습니다"
+        title = tr("실험실: 시험 기간 거래가 없습니다", "Strategy lab: no trades in the test periods")
     out = ["<section><h3>%s</h3>" % esc(title)]
-    out.append("<p class='sub'>시가 범위 돌파 규칙 %s가지를 종목 %d개, %s 거래일에 돌렸습니다. 앞 %s 거래일에서 성적이 가장 좋은 규칙을 "
-               "고르고 뒤 %s 거래일에서 확인하기를 %d번. 1R = 진입가에서 손절가까지의 손실.</p>"
-               % (lab.get("rules"), len(lab.get("symbols") or []), lab.get("sessions"), st.get("train"), st.get("test"),
-                  len(lab.get("folds") or [])))
+    out.append("<p class='sub'>%s</p>" % esc(tr(
+        "시가 범위 돌파 규칙 %s가지를 종목 %d개, %s 거래일에 돌렸습니다. 앞 %s 거래일에서 성적이 가장 좋은 규칙을 "
+        "고르고 뒤 %s 거래일에서 확인하기를 %d번. 1R = 진입가에서 손절가까지의 손실.",
+        "%s opening-range breakout rules on %d stocks over %s sessions. Each round picks the best rule on %s sessions "
+        "and checks it on the next %s; %d rounds. 1R = the loss from entry to stop.")
+        % (lab.get("rules"), len(lab.get("symbols") or []), lab.get("sessions"), st.get("train"), st.get("test"),
+           len(lab.get("folds") or []))))
     svg = lab_svg(lab)
     if svg:
         out.append("<div class='chart'>%s</div>" % svg)
     else:
-        out.append(skipped("거래가 난 규칙이 없어 그림은 뺐습니다."))
+        out.append(skipped(tr("거래가 난 규칙이 없어 그림은 뺐습니다.", "No rule traded, so the chart is left out.")))
     if idle:
-        out.append("<p class='note'>나머지 %d개 규칙은 이 자료에서 거래가 한 번도 나지 않아 점이 없습니다.</p>" % len(idle))
+        out.append("<p class='note'>%s</p>" % esc(tr("나머지 %d개 규칙은 이 자료에서 거래가 한 번도 나지 않아 점이 없습니다.",
+                                                     "The other %d rules never traded on this data, so they have no dot.")
+                                                  % len(idle)))
     if lab.get("verdict"):
-        out.append(quote("실험실이 낸 판정 (파일 그대로)", lab["verdict"]))
+        out.append(quote(as_printed(("실험실이 낸 판정", "The lab's verdict")), lab["verdict"]))
     folds = lab.get("folds") or []
+    fsvg = folds_svg(folds, variants)
+    if fsvg:
+        done = [f for f in folds if f.get("rule") and f.get("test_avg_R_net") is not None]
+        down = sum(1 for f in done if f["test_avg_R_net"] < f["train_avg_R_net"])
+        out.append("<h3>%s</h3>" % esc(tr("워크포워드 %d번: 확인할 때 성적이 고를 때보다 낮았던 것 %d번",
+                                            "Walk-forward, %d rounds: the test score fell below the train score %d times")
+                                         % (len(done), down)))
+        out.append("<p class='sub'>%s</p>" % esc(tr(
+            "앞 거래일에서 가장 잘된 규칙을 고르고(빈 점), 바로 뒤 거래일에만 적용했습니다(찬 점). 시험 거래가 몇 건뿐인 번은 "
+            "흔들림이 큽니다.",
+            "Each round picks the best rule on the earlier sessions (hollow dot) and applies it only to the next "
+            "sessions (filled dot). Rounds with only a few test trades swing a lot.")))
+        out.append("<div class='chart'>%s</div>" % fsvg)
+    groups = knob_groups(table_)
+    ksvg = knobs_svg(groups) if groups else None
+    if ksvg:
+        allv = [v for _, rows in groups for _, vs, _ in rows for v in vs]
+        if max(allv) < 0:
+            head = tr("규칙을 이루는 선택 %d가지를 어느 쪽으로 바꿔도 비용 뺀 평균 R 이 0 위로 올라가지 않았습니다",
+                      "None of the %d settings that make up a rule lifts the average R after costs above zero") % len(groups)
+        else:
+            head = tr("규칙을 이루는 선택 %d가지별 비용 뺀 평균 R", "Average R after costs by each of the %d rule settings") % len(groups)
+        out.append("<h3>%s</h3>" % esc(head))
+        out.append("<p class='sub'>%s</p>" % esc(tr(
+            "점 하나가 규칙 하나(전 기간, 고르기 전 성적)이고, 초록 막대가 그 줄의 평균입니다. 고르기 전 성적이라 참고용입니다.",
+            "Each dot is one rule (whole period, before any picking); the green bar is the row's mean. "
+            "Before-picking scores, for reference only.")))
+        out.append("<div class='chart'>%s</div>" % ksvg)
     if folds:
-        out.append(details("워크포워드 %d번을 표로 보기" % len(folds), table(
-            ["시험 기간", "고른 규칙", "학습 평균 R", "시험 평균 R", "시험 거래"],
-            [("%s ~ %s" % tuple(f.get("test") or ["-", "-"]), f.get("rule"), "%+.3f" % (f.get("train_avg_R_net") or 0),
+        out.append(details(tr("워크포워드 %d번을 표로 보기", "See the %d walk-forward rounds as a table") % len(folds), table(
+            [tr("시험 기간", "Test period"), tr("고른 규칙", "Picked rule"), tr("학습 평균 R", "Train avg R"),
+             tr("시험 평균 R", "Test avg R"), tr("시험 거래", "Test trades")],
+            [(tr("%s ~ %s", "%s to %s") % tuple(f.get("test") or ["-", "-"]), rule_name(f.get("rule"), variants),
+              "%+.3f" % (f.get("train_avg_R_net") or 0),
               "%+.3f" % f["test_avg_R_net"] if f.get("test_avg_R_net") is not None else "-", f.get("test_trades"))
              for f in folds], "num")))
     if table_:
         rows = sorted(table_, key=lambda r: -(r["avg_R_net"] if r.get("avg_R_net") is not None else -99))
-        out.append(details("규칙 %d개를 모두 표로 보기" % len(table_), table(
-            ["규칙", "거래", "비용 전 R", "비용 뒤 R", "승률", "보정 p"],
-            [(r.get("rule"), r.get("trades"), "%+.3f" % r["avg_R"] if r.get("avg_R") is not None else "-",
+        out.append(details(tr("규칙 %d개를 모두 표로 보기", "See all %d rules as a table") % len(table_), table(
+            [tr("규칙", "Rule"), tr("거래", "Trades"), tr("비용 전 R", "R before costs"), tr("비용 뒤 R", "R after costs"),
+             tr("승률", "Win rate"), tr("보정 p", "Holm p")],
+            [(rule_name(r.get("rule"), variants), r.get("trades"), "%+.3f" % r["avg_R"] if r.get("avg_R") is not None else "-",
               "%+.3f" % r["avg_R_net"] if r.get("avg_R_net") is not None else "-",
               pct(r["win_rate"]) if r.get("win_rate") is not None else "-",
               "%.3f" % r["p_holm"] if r.get("p_holm") is not None else "-") for r in rows], "num")))
@@ -523,12 +1065,15 @@ def lab_section(lab):
 def tiles(sz, pl):
     items = []
     if sz.get("qty"):
-        items.append(("수량", "%s주" % format(sz["qty"], ","), krx.won(sz.get("cost") or 0)))
-        items.append(("손절 때", signed_won(-float(sz.get("max_loss") or 0)), "비용 포함 추정"))
-        items.append(("목표 때", signed_won(float(sz.get("gain_at_target") or 0)), "비용 뺀 추정"))
+        items.append((tr("수량", "Shares"), shares(sz["qty"]), won(sz.get("cost") or 0)))
+        items.append((tr("손절 때", "At the stop"), signed_won(-float(sz.get("max_loss") or 0)),
+                      tr("비용 포함 추정", "estimate, costs included")))
+        items.append((tr("목표 때", "At the target"), signed_won(float(sz.get("gain_at_target") or 0)),
+                      tr("비용 뺀 추정", "estimate, after costs")))
     rr = sz.get("reward_risk_net") if sz.get("reward_risk_net") is not None else pl.get("reward_risk_net")
     if rr is not None:
-        items.append(("비용 뺀 손익비", "%.2f" % float(rr), "목표 이익 / 손절 손실"))
+        items.append((tr("비용 뺀 손익비", "Reward:risk after costs"), "%.2f" % float(rr),
+                      tr("목표 이익 / 손절 손실", "gain at target / loss at stop")))
     if not items:
         return ""
     return "<div class='tiles'>%s</div>" % "".join(
@@ -539,14 +1084,20 @@ def tiles(sz, pl):
 def plan_line(pl):
     if not pl:
         return ""
+
     def why(label):
         # '2R (위험의 두 배)' 처럼 괄호가 든 이름은 앞부분만 (괄호 안에 괄호를 넣지 않는다)
         label = (label or "").split("(")[0].strip()
         return " (%s)" % label if label else ""
-    bits = ["진입 %s" % px(pl.get("entry")), "손절 %s%s" % (px(pl.get("stop")), why(pl.get("stop_label"))),
-            "목표 %s%s" % (px(pl.get("target")), why(pl.get("target_label")))]
+    if _LANG[0] == "en":
+        stop_why = why(STOP_RULES_EN.get(pl.get("stop_rule"), ""))
+        target_why = why("%gR" % pl["target_r"] if pl.get("target_r") else "")
+    else:
+        stop_why, target_why = why(pl.get("stop_label")), why(pl.get("target_label"))
+    bits = [tr("진입 %s", "Entry %s") % px(pl.get("entry")), tr("손절 %s%s", "stop %s%s") % (px(pl.get("stop")), stop_why),
+            tr("목표 %s%s", "target %s%s") % (px(pl.get("target")), target_why)]
     if pl.get("flat_by"):
-        bits.append("%s 까지 정리" % pl["flat_by"])
+        bits.append(tr("%s 까지 정리", "out by %s") % pl["flat_by"])
     return " · ".join(bits)
 
 
@@ -556,26 +1107,29 @@ def candidate_html(c, files, fan_id, level=2):
     pl = files.get("plan") or c.get("plan") or {}
     sz = files.get("sizing") or c.get("size") or {}
     verdict = c.get("verdict") or (files.get("risk") or {}).get("verdict") or "-"
-    shown = "위험 점검 %s" % verdict if verdict in ("PASS", "BLOCK") else verdict
-    head = "%s %s: %s" % (c.get("symbol") or pl.get("symbol") or "", c.get("name") or pl.get("name") or "", shown)
+    shown = tr("위험 점검 %s", "risk check %s") % verdict if verdict in ("PASS", "BLOCK") else verdict
+    name = stock_name(c.get("name") or pl.get("name"))
+    head = "%s %s: %s" % (c.get("symbol") or pl.get("symbol") or "", name, shown)
     if sz.get("qty"):
-        head += ", %s주" % format(sz["qty"], ",")
+        head += ", " + shares(sz["qty"])
     tag = "h1" if level == 1 else "h2"
     out = ["<article class='cand'><%s>%s</%s>" % (tag, esc(head), tag)]
     sig = ""
     if c.get("signal_time"):
-        sig = "%s 시가 범위 돌파 신호 %s. " % (c["signal_time"], px(c.get("signal_price")))
+        sig = tr("%s 시가 범위 돌파 신호 %s. ", "%s opening-range breakout signal at %s. ") % (
+            c["signal_time"], px(c.get("signal_price")))
     line = plan_line(pl)
     if sig or line:
         out.append("<p class='lead'>%s%s</p>" % (esc(sig), esc(line)))
     out.append(tiles(sz, pl))
-    for label, items in (("이유", c.get("reasons") or []), ("주의", c.get("warnings") or [])):
+    for label, items in ((("이유", "Reasons"), c.get("reasons") or []), (("주의", "Warnings"), c.get("warnings") or [])):
         if items and not files.get("risk"):
-            out.append("<div class='label'>%s</div><ul>%s</ul>" % (label, "".join("<li>%s</li>" % esc(x) for x in items)))
+            name_ = label[0] if _LANG[0] != "en" else as_printed(label)
+            out.append("<div class='label'>%s</div><ul>%s</ul>" % (esc(name_), "".join("<li>%s</li>" % esc(x) for x in items)))
     if files.get("tm"):
         out.append(replay_section(files["tm"], fan_id))
     elif c.get("sim") and c["sim"].get("error"):
-        out.append(skipped("재생 못 함: %s" % c["sim"]["error"]))
+        out.append(skipped(tr("재생 못 함: %s", "Could not replay: %s") % c["sim"]["error"]))
     if sz.get("qty") or sz.get("limits"):
         out.append(size_section(sz))
     if files.get("risk"):
@@ -632,6 +1186,9 @@ h3 { font-size: 17px; line-height: 1.45; margin: 30px 0 6px; }
 .k.area2 { background: rgba(31,107,74,0.28); }
 .k.line { height: 2px; background: %(ACC)s; }
 .k.dash { height: 0; border-top: 2px dashed %(INK)s; }
+.k.line.grey { background: %(INK3)s; }
+.k.bar { height: 10px; border-radius: 2px; background: %(ACC)s; }
+.k.bar.light { background: %(LINE)s; }
 .badge { display: inline-block; font-weight: 700; border-radius: 4px; padding: 2px 10px; }
 .badge.pass { background: %(ACC_BG)s; color: %(ACC)s; }
 .badge.block { background: #F0F0F0; color: %(INK)s; }
@@ -675,9 +1232,9 @@ JS = """
       xh.setAttribute('x1', x); xh.setAttribute('x2', x); xh.setAttribute('visibility', 'visible');
       tip.textContent = '';
       tip.appendChild(row('', d.times[idx]));
-      tip.appendChild(row('중앙값', fmt(b[2])));
-      tip.appendChild(row('가운데 절반', fmt(b[1]) + ' ~ ' + fmt(b[3])));
-      tip.appendChild(row('90%', fmt(b[0]) + ' ~ ' + fmt(b[4])));
+      tip.appendChild(row('__MEDIAN__', fmt(b[2])));
+      tip.appendChild(row('__MID__', fmt(b[1]) + ' ~ ' + fmt(b[3])));
+      tip.appendChild(row('__P90__', fmt(b[0]) + ' ~ ' + fmt(b[4])));
       tip.hidden = false;
       var box = svg.getBoundingClientRect(), px = box.width * x / svg.viewBox.baseVal.width;
       var left = px + 12;
@@ -714,16 +1271,28 @@ def nav_html(nav):
 def page(title, head_line, body, sources, data_note, nav=None, intro=None):
     made = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     top = nav_html(nav) + ("<div class='box intro'>%s</div>" % esc(intro) if intro else "")
-    foot = ["<p>자료: %s</p>" % esc(", ".join(sources) if sources else "-"), "<p>%s</p>" % esc(data_note),
-            "<p>%s</p>" % esc(NOTE_ADVICE), "<p>만든 시각 %s · python krcommon/htmlreport.py</p>" % esc(made)]
-    return ("<!DOCTYPE html>\n<html lang='ko'><head><meta charset='utf-8'>"
+    foot = ["<p>%s %s</p>" % (esc(tr("자료:", "Data:")), esc(", ".join(sources) if sources else "-")),
+            "<p>%s</p>" % esc(data_note), "<p>%s</p>" % esc(tr(NOTE_ADVICE, NOTE_ADVICE_EN)),
+            "<p>%s</p>" % esc(tr("만든 시각 %s · python krcommon/htmlreport.py", "Made %s · python krcommon/htmlreport.py")
+                              % made)]
+    js = JS
+    for key, ko, en in (("__MEDIAN__", "중앙값", "median"), ("__MID__", "가운데 절반", "middle half"),
+                        ("__P90__", "90%", "90%")):
+        js = js.replace(key, tr(ko, en))
+    return ("<!DOCTYPE html>\n<html lang='%s'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width, initial-scale=1'>"
             "<title>%s</title><style>%s</style></head><body><div class='top'></div><main>"
             "<div class='head'>%s</div>%s%s<div class='foot'>%s</div></main><script>%s</script></body></html>\n"
-            % (esc(title), CSS, esc(head_line), top, body, "".join(foot), JS))
+            % (_LANG[0], esc(title), CSS, esc(head_line), top, body, "".join(foot), js))
 
 
 # ---------------------------------------------------------------- 두 가지 화면
+
+def data_note(synthetic):
+    if synthetic:
+        return tr(NOTE_SYNTH, NOTE_SYNTH_EN)
+    return tr(NOTE_TOSS, NOTE_TOSS_EN)
+
 
 def today_page(summary, lines=None, root=".", synthetic=None, nav=None, intro=None):
     """trader-kr/today.json (summary) 과 후보 폴더들로 '오늘 장' 화면. lines 는 today.py 가 보인 글."""
@@ -733,33 +1302,42 @@ def today_page(summary, lines=None, root=".", synthetic=None, nav=None, intro=No
         synthetic = summary.get("source") == "offline"
     cands = summary.get("candidates") or []
     now = summary.get("now") or ""
-    head_line = "day-trader-skill-kr | 오늘 장 | %s%s" % (now[:16], " | 합성·저장 자료" if synthetic else "")
+    head_line = "day-trader-skill-kr | %s | %s%s" % (tr("오늘 장", "today"), now[:16],
+                                                    tr(" | 합성·저장 자료", " | synthetic data") if synthetic else "")
     body = []
     if cands:
         n_pass = sum(1 for c in cands if c.get("verdict") == "PASS")
-        body.append("<h1>%s</h1>" % esc("후보 %d개: 통과 %d, 막힘·주문 없음 %d" % (len(cands), n_pass, len(cands) - n_pass)))
+        body.append("<h1>%s</h1>" % esc(tr("후보 %d개: 통과 %d, 막힘·주문 없음 %d" % (len(cands), n_pass, len(cands) - n_pass),
+                                          "%s: %d passed, %d blocked or no order" % (plural(len(cands), "candidate"), n_pass,
+                                                                                     len(cands) - n_pass))))
         scan = summary.get("scan") or {}
         if scan:
-            body.append("<p class='lead'>%s</p>" % esc("스캔: %s, 본 종목 %s개, 시가 범위 돌파 %s종목. 신호가 가까운 후보부터 계획했습니다."
-                                                    % (scan.get("candidates") or "-", scan.get("scanned") or "-",
-                                                       scan.get("hits") or 0)))
+            if _LANG[0] == "en":
+                lead = ("Scan: %s stocks checked, %s broke out of the opening range. Candidates closest to their signal "
+                        "were planned first." % (scan.get("scanned") or "-", scan.get("hits") or 0))
+            else:
+                lead = ("스캔: %s, 본 종목 %s개, 시가 범위 돌파 %s종목. 신호가 가까운 후보부터 계획했습니다."
+                        % (scan.get("candidates") or "-", scan.get("scanned") or "-", scan.get("hits") or 0))
+            body.append("<p class='lead'>%s</p>" % esc(lead))
         for i, c in enumerate(cands, 1):
             files = load_candidate_files(os.path.join(root, c["dir"]) if c.get("dir") else None)
             c2 = dict(c, symbol="%d. %s" % (i, c.get("symbol") or ""))
             body.append(candidate_html(c2, files, "fan%d" % i, level=2))
     else:
-        first = (lines or ["오늘 장"])[0]
+        first = (lines or [tr("오늘 장", "Today")])[0] if _LANG[0] != "en" else "Today: no candidates"
         body.append("<h1>%s</h1>" % esc(first))
     if lines:
-        body.append(details("today.py 가 보인 글 그대로", "<div class='box mono'>%s</div>" % esc("\n".join(lines))))
+        body.append(details(tr("today.py 가 보인 글 그대로", "What today.py printed (Korean)"),
+                            "<div class='box mono'>%s</div>" % esc("\n".join(lines))))
     sources = ["trader-kr/today.json"] + ["%s/*.json" % c["dir"] for c in cands if c.get("dir")]
-    return page("오늘 장 %s" % now[:16], head_line, "".join(body), sources, NOTE_SYNTH if synthetic else NOTE_TOSS,
+    return page(tr("오늘 장 %s", "Today %s") % now[:16], head_line, "".join(body), sources, data_note(synthetic),
                 nav, intro)
 
 
 def files_page(plan=None, orders=None, risk=None, timemachine=None, journal=None, lab=None, config=None,
-               title="결과", synthetic=False, label_root=None, nav=None, intro=None):
+               title=None, synthetic=False, label_root=None, nav=None, intro=None, example_journal=None):
     """파일 경로로 한 후보 + 일지 + 실험실 화면 (데모가 쓴다)."""
+    title = title or tr("결과", "results")
     pl, od, rk, tm = read_json(plan), read_json(orders), read_json(risk), read_json(timemachine)
     rows, lb = read_jsonl(journal), read_json(lab)
     cfg = krx.read_config(config) if config else dict(krx.CONFIG_DEFAULTS)
@@ -768,7 +1346,8 @@ def files_page(plan=None, orders=None, risk=None, timemachine=None, journal=None
     if not any(files.values()) and not rows and not lb:
         raise ReportError("읽을 수 있는 결과 파일이 하나도 없습니다")
     day = (pl or {}).get("created_at") or (tm or {}).get("created_at") or ""
-    head_line = "day-trader-skill-kr | %s | %s%s" % (title, day[:16], " | 합성 자료" if synthetic else "")
+    head_line = "day-trader-skill-kr | %s | %s%s" % (title, day[:16],
+                                                    tr(" | 합성 자료", " | synthetic data") if synthetic else "")
     body = []
     if any(files.values()):
         c = {"symbol": (pl or {}).get("symbol"), "name": (pl or {}).get("name"),
@@ -777,25 +1356,50 @@ def files_page(plan=None, orders=None, risk=None, timemachine=None, journal=None
         body.append(candidate_html(c, files, "fan1", level=1))
     if rows:
         body.append(journal_section(rows, cfg))
+        if not example_journal:
+            body.append(journal_trend_section(rows, cfg))
+    ex_rows = read_jsonl(example_journal) if example_journal else None
+    if ex_rows:
+        body.append(journal_trend_section(ex_rows, cfg, example=True))
     if lb:
         body.append(lab_section(lb))
-    missing = [name for name, path, doc in (("계획", plan, pl), ("주문 제안", orders, od), ("위험 점검", risk, rk),
-                                           ("타임머신", timemachine, tm), ("일지", journal, rows), ("실험실", lab, lb))
+    missing = [name for name, path, doc in ((tr("계획", "plan"), plan, pl), (tr("주문 제안", "order proposal"), orders, od),
+                                           (tr("위험 점검", "risk check"), risk, rk),
+                                           (tr("타임머신", "time machine"), timemachine, tm), (tr("일지", "journal"), journal, rows),
+                                           (tr("실험실", "lab"), lab, lb))
                if path and doc is None]
     if missing:
-        body.append(skipped("못 읽어서 뺀 것: %s" % ", ".join(missing)))
+        body.append(skipped(tr("못 읽어서 뺀 것: %s", "Left out because they could not be read: %s") % ", ".join(missing)))
     sources = [(os.path.relpath(p, label_root) if label_root else p).replace(os.sep, "/")
-               for p in (plan, orders, risk, timemachine, journal, lab) if p]
-    return page("day-trader-skill-kr %s" % title, head_line, "".join(body), sources, NOTE_SYNTH if synthetic else NOTE_TOSS,
-                nav, intro)
+               for p in (plan, orders, risk, timemachine, journal, example_journal, lab) if p]
+    return page("day-trader-skill-kr %s" % title, head_line, "".join(body), sources, data_note(synthetic), nav, intro)
+
+
+def journal_page(journal="trader-kr/journal.jsonl", config="trader-kr/config.json", since=None):
+    """본인 일지 한 쪽: 표와 (닫힌 거래가 MIN_TREND 건 이상이면) 추이 그림."""
+    rows = read_jsonl(journal)
+    if not rows:
+        raise ReportError("일지가 없거나 비었습니다: %s (journal.py open 으로 적으세요)" % journal)
+    if since:
+        rows = [r for r in rows if (r.get("date") or "") >= since]
+        if not rows:
+            raise ReportError("%s 이후 거래가 없습니다" % since)
+    cfg = krx.read_config(config) if config and os.path.exists(config) else dict(krx.CONFIG_DEFAULTS)
+    body = journal_section(rows, cfg)
+    trend = journal_trend_section(rows, cfg)
+    if not trend:
+        body += skipped(tr("닫힌 거래가 %d건 이상이면 추이 그림이 생깁니다.", "Trend charts appear once %d trades are closed.")
+                        % MIN_TREND)
+    head_line = "day-trader-skill-kr | %s | %s ~ %s" % (tr("거래 일지", "journal"), rows[0].get("date"), rows[-1].get("date"))
+    return page(tr("거래 일지", "Journal"), head_line, body + trend, [journal], tr(NOTE_OWN, NOTE_OWN_EN))
 
 
 def demo_page(folder, nav=None, intro=None):
     """demo.py 가 만든 폴더의 8단계 결과 한 쪽."""
     k = lambda *p: os.path.join(folder, "trader-kr", *p)   # noqa: E731
     return files_page(k("plan.json"), k("orders.json"), k("state", "risk.json"), k("timemachine.json"),
-                      k("journal.jsonl"), k("lab.json"), k("config.json"), title="데모", synthetic=True,
-                      label_root=folder, nav=nav, intro=intro)
+                      k("journal.jsonl"), k("lab.json"), k("config.json"), title=tr("데모", "demo"), synthetic=True,
+                      label_root=folder, nav=nav, intro=intro, example_journal=k("journal-example.jsonl"))
 
 
 def demo_only(folder):
@@ -815,13 +1419,25 @@ def demo_only(folder):
 
 
 def site(folder, out_dir, repo=None):
-    """데모 폴더로 공개용 쪽 두 개를 쓴다: index.html (8단계 결과), today.html (오늘 장 한 번에 보기)."""
+    """데모 폴더로 공개용 쪽 넷을 쓴다: index.html (8단계 결과), today.html (오늘 장 한 번에 보기),
+    en/index.html, en/today.html (같은 쪽의 영어판)."""
     summary = demo_only(folder)
-    tail = [("저장소", repo)] if repo else []
-    index = demo_page(folder, [("데모 8단계 결과", None), ("오늘 장 한 번에 보기", "today.html")] + tail, SITE_INTRO)
-    today = today_page(summary, None, folder, True, [("데모 8단계 결과", "index.html"), ("오늘 장 한 번에 보기", None)] + tail,
-                       SITE_INTRO)
-    return [write(os.path.join(out_dir, "index.html"), index), write(os.path.join(out_dir, "today.html"), today)]
+    ko = [("데모 8단계 결과", "index.html"), ("오늘 장 한 번에 보기", "today.html")] + ([("저장소", repo)] if repo else [])
+    en = [("Demo: the 8 steps", "index.html"), ("Today in one view", "today.html")] + ([("Repository", repo)] if repo else [])
+
+    def here(nav, i, other):
+        return [(label, None if k == i else href) for k, (label, href) in enumerate(nav)] + [other]
+    out = [
+        write(os.path.join(out_dir, "index.html"),
+              demo_page(folder, here(ko, 0, ("English", "en/index.html")), SITE_INTRO)),
+        write(os.path.join(out_dir, "today.html"),
+              today_page(summary, None, folder, True, here(ko, 1, ("English", "en/today.html")), SITE_INTRO))]
+    with lang("en"):
+        out.append(write(os.path.join(out_dir, "en", "index.html"),
+                         demo_page(folder, here(en, 0, ("한국어", "../index.html")), SITE_INTRO_EN)))
+        out.append(write(os.path.join(out_dir, "en", "today.html"),
+                         today_page(summary, None, folder, True, here(en, 1, ("한국어", "../today.html")), SITE_INTRO_EN)))
+    return out
 
 
 def write(path, text):
@@ -850,11 +1466,19 @@ def main(argv=None):
     fl = sub.add_parser("files", help="파일 경로를 직접 준다 (데모)")
     for k in ("plan", "orders", "risk", "timemachine", "journal", "lab", "config"):
         fl.add_argument("--" + k)
-    fl.add_argument("--title", default="결과")
+    fl.add_argument("--title")
     fl.add_argument("--synthetic", action="store_true", help="합성 자료라고 적는다")
     fl.add_argument("--out", default="trader-kr/report.html")
     fl.add_argument("--open", action="store_true")
-    st = sub.add_parser("site", help="데모 폴더로 공개용 쪽 두 개 (합성 자료만)")
+    jn = sub.add_parser("journal", help="본인 거래 일지를 그림으로 (trader-kr/journal.html)")
+    jn.add_argument("--journal", default="trader-kr/journal.jsonl")
+    jn.add_argument("--config", default="trader-kr/config.json")
+    jn.add_argument("--since", help="이 날짜(YYYY-MM-DD)부터")
+    jn.add_argument("--out", default="trader-kr/journal.html")
+    jn.add_argument("--open", action="store_true")
+    for p in (td, fl, jn):
+        p.add_argument("--en", action="store_true", help="영어로 (파일에서 옮긴 판정 문장은 한국어 그대로)")
+    st = sub.add_parser("site", help="데모 폴더로 공개용 쪽 넷 (합성 자료만, 한국어와 영어)")
     st.add_argument("--demo", default="trader-kr-demo", help="demo.py 가 만든 폴더")
     st.add_argument("--out", default="_site")
     st.add_argument("--repo", help="머리 줄에 붙일 저장소 주소")
@@ -865,13 +1489,18 @@ def main(argv=None):
             for p in site(a.demo, a.out, a.repo):
                 print("공개용 쪽을 %s 에 썼습니다." % p)
             return 0
-        if a.cmd == "files":
-            text = files_page(a.plan, a.orders, a.risk, a.timemachine, a.journal, a.lab, a.config, a.title, a.synthetic)
-            out, want_open = a.out, a.open
-        else:
-            summary_path = getattr(a, "summary", "trader-kr/today.json")
-            text = today_page(read_json(summary_path))
-            out, want_open = getattr(a, "out", TODAY_OUT), getattr(a, "open", False) or a.open_top
+        with lang("en" if getattr(a, "en", False) else "ko"):
+            if a.cmd == "journal":
+                text = journal_page(a.journal, a.config, a.since)
+                out, want_open = a.out, a.open
+            elif a.cmd == "files":
+                text = files_page(a.plan, a.orders, a.risk, a.timemachine, a.journal, a.lab, a.config, a.title,
+                                  a.synthetic)
+                out, want_open = a.out, a.open
+            else:
+                summary_path = getattr(a, "summary", "trader-kr/today.json")
+                text = today_page(read_json(summary_path))
+                out, want_open = getattr(a, "out", TODAY_OUT), getattr(a, "open", False) or a.open_top
         write(out, text)
     except (ReportError, krx.KrxError) as e:
         print("htmlreport.py: %s" % e, file=sys.stderr)

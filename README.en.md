@@ -31,7 +31,8 @@ Or try it in the browser with nothing installed: the button opens a GitHub Codes
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/sinkytiger/day-trader-skill-kr?quickstart=1)
 
 **Or just look at the results.** [sinkytiger.github.io/day-trader-skill-kr](https://sinkytiger.github.io/day-trader-skill-kr/) shows the demo's chart pages
-(synthetic data, labels in Korean). GitHub Actions rebuilds them on every push to main.
+(synthetic data); the English version is at [/en/](https://sinkytiger.github.io/day-trader-skill-kr/en/). GitHub Actions
+rebuilds them on every push to main.
 
 **Install in Claude Code.**
 
@@ -87,11 +88,10 @@ EN: Journal: bought at 30,500 (10:15; the plan said 30,450), sold at 31,150 at 1
     trade, won or lost, says nothing about whether the rule is good.
 
 EN: Strategy lab: 48 opening-range rules on 2 stocks and 62 sessions. Each round picks the best rule
-    on 30 sessions and scores it on the next 10. Out of sample: 36 trades, average R after costs
-    -0.518 (95% CI -0.883 to -0.137). Over the whole period, 24 of the 48 rules traded at all (the
-    other 24 never triggered); positive average after costs: 0 of 24; significant after the Holm
-    correction: 0. The prices are a seeded random walk, so this is the right answer: nothing is left
-    after costs.
+    on 30 sessions and scores it on the next 10. Out of sample: 24 trades, average R after costs
+    -0.295 (95% CI -0.671 to +0.119). Over the whole period, rules with a positive average after
+    costs: 0 of 48; significant after the Holm correction: 0. The prices are a seeded random walk,
+    so this is the right answer: nothing is left after costs.
 
 EN: One card: the same data at 10:15, as when you ask Claude "오늘 장 봐 줘" (how does the market look
     today?). 1 candidate. SYN001 PASS: 119 shares, stop 30,100 / target 31,150, out by 15:15; of the
@@ -102,15 +102,20 @@ The synthetic data is a seeded random walk, so the numbers mean nothing about an
 what each step checks. The GIF is drawn from this same run by `docs/make_demo_gif.py`, which needs Pillow; the skills
 and the demo do not.
 
-The demo also writes `trader-kr-demo/trader-kr/report.html`: the same results as one page of charts. It shows the
-price band of the replays (hover to see the numbers at each time), the limit that set the share count, the risk
-check, the journal and the lab's rule-by-rule dot plot. Each chart has a table view. Numbers and verdict sentences
-are copied from the files each skill wrote. The page loads no outside fonts or scripts, so it opens offline; its
-labels are in Korean. Asking Claude "오늘 장 봐 줘" on live data writes `trader-kr/today/report.html` in the same
-layout. It contains Toss Securities prices, so keep it to yourself. In a Codespace, open the file and press Show
-Preview at the top right of the editor (the Live Preview extension is installed with the Codespace).
+The demo also writes `trader-kr-demo/trader-kr/report.html`, and with `--en` an English copy, `report.en.html`: the
+same results as one page of charts. It shows the price band of the replays (hover to see the numbers at
+each time), the limit that set the share count, the risk check, the journal and three lab charts (one dot per rule;
+train against test score for each walk-forward round; score by each setting that makes up a rule). Journal trends
+(cumulative R after costs, rule breaks per week, what the costs took) need many trades, so the demo builds a
+synthetic example journal from the 49 trades the time machine got by applying the same rule to past sessions, with
+six late entries, two ignored stops and one missed flat-by time mixed in on purpose. Each chart has a table view.
+Numbers are copied from the files each skill wrote; verdict sentences are copied too, so they stay in Korean. The page
+loads no outside fonts or scripts, so it opens offline. Asking Claude "오늘 장 봐 줘" on live data writes
+`trader-kr/today/report.html` in the same layout, and `python krcommon/htmlreport.py journal --en` draws your own
+journal to `trader-kr/journal.html`. Both hold your own data, so keep them to yourself. In a Codespace, open the file
+and press Show Preview at the top right of the editor (the Live Preview extension is installed with the Codespace).
 
-[![Top of the demo's chart page: price band of the replays and which side was hit first (synthetic data)](docs/report.ko.png)](https://sinkytiger.github.io/day-trader-skill-kr/)
+[![Top of the demo's chart page in English: price band of the replays and which side was hit first (synthetic data)](docs/report.en.png)](https://sinkytiger.github.io/day-trader-skill-kr/en/)
 
 ## The seventeen skills
 

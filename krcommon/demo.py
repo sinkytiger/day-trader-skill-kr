@@ -160,7 +160,7 @@ def read(folder, name):
 EN_INTRO = ("Offline demo on three synthetic stocks (made-up prices, not market data). No network, no API keys. "
             "Each step runs the script Claude runs for that skill. The scripts print Korean; the EN lines "
             "summarize each step from the files it wrote.")
-EN_OUTRO = ("All eight steps and the one-card view ran. trader-kr/report.html shows the same results as charts. "
+EN_OUTRO = ("All eight steps and the one-card view ran. trader-kr/report.en.html shows the same results as charts. "
             "No order was sent. Orders exist only in /trader-kr-broker: "
             "a Korea Investment & Securities paper account, after a risk-check PASS, your \"yes\" in chat and a "
             "tool approval.")
@@ -287,6 +287,62 @@ def en_summary(folder, key):
     raise ValueError(key)
 
 
+EXAMPLE_JOURNAL = "journal-example.jsonl"
+
+
+def example_journal(folder, seed=5):
+    """그림 화면의 일지 추이용 예시 일지 (합성). 4단계 타임머신이 같은 규칙을 지난 거래일에 다시 적용한 거래를
+    거래 하나씩 일지 줄로 옮기고, 늦은 진입 6건, 손절 어김 2건, 청산 시각 넘김 1건을 일부러 섞는다.
+    실제 거래가 아니며, 7단계의 일지(journal.jsonl)와 섞지 않는다."""
+    cfg = krx.read_config(os.path.join(folder, "trader-kr", "config.json"))
+    hist = read(folder, "timemachine.json").get("history") or {}
+    trades = hist.get("trades") or []
+    if not trades:
+        return None
+    cr, tr = float(cfg["commission_rate"]), float(cfg["sell_tax_rate"])
+    limit = float(cfg["max_loss_per_trade_krw"])
+    rng = random.Random(seed)
+    idx = list(range(len(trades)))
+    late = set(rng.sample(idx, min(6, len(idx))))
+    stops = [i for i in idx if trades[i]["outcome"] == "stop" and i not in late]
+    ignored = set(rng.sample(stops, min(2, len(stops))))
+    closes = [i for i in idx if trades[i]["outcome"] not in ("stop", "target") and i not in late]
+    overtime = set(closes[:1])
+    rows = []
+    for i, t in enumerate(trades):
+        entry, stop, target = float(t["entry"]), float(t["stop"]), t.get("target")
+        risk = entry - stop
+        qty = int(limit // risk)
+        while qty > 0 and qty * risk + krx.trade_costs(entry, stop, qty, cr, tr)["total"] > limit:
+            qty -= 1
+        if t["outcome"] == "target":
+            exitp, reason = float(target), "target"
+        elif t["outcome"] == "stop":
+            exitp, reason = stop, "stop"
+        else:
+            exitp, reason = float(krx.round_tick(entry + float(t["R"]) * risk)), "flat"
+        row = {"id": "%s-SYN001-1" % t["date"].replace("-", ""), "symbol": "SYN001", "name": "합성종목", "date": t["date"],
+               "setup": "시가 범위 돌파", "signal_time": t["time"], "entry_time": t["time"], "entry_price": entry,
+               "plan_entry": entry, "qty": qty, "stop": stop, "target": target, "flat_by": "15:15",
+               "exit_price": exitp, "exit_time": "15:15" if reason == "flat" else None, "exit_date": t["date"],
+               "reason": reason, "example": True}
+        if i in late:                       # 신호 20분 뒤, 두 호가 비싸게
+            h, m = divmod(krx.minutes_of(krx.parse_hhmm(t["time"], "time")) + 20, 60)
+            row["entry_time"] = "%02d:%02d" % (h, m)
+            row["entry_price"] = entry + 2 * krx.tick_size(entry)
+        if i in ignored:                    # 손절가에서 나오지 않고 여섯 호가 아래에서 직접 판 경우
+            row["exit_price"] = stop - 6 * krx.tick_size(stop)
+            row["reason"] = "manual"
+        if i in overtime:
+            row["exit_time"] = "15:24"
+        rows.append(row)
+    path = os.path.join(folder, "trader-kr", EXAMPLE_JOURNAL)
+    with open(path, "w", encoding="utf-8") as fh:
+        for r in rows:
+            fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+    return path
+
+
 def demo(folder, replays, show, en=False):
     show("합성 자료로 8단계를 돌립니다. 실제 시세가 아니고, 네트워크와 실제 키를 쓰지 않습니다.")
     if en:
@@ -367,7 +423,11 @@ def demo(folder, replays, show, en=False):
                                              "--replays", str(min(replays, 2000))], show)
     gloss("today")
 
+    example_journal(folder)
     html_path = htmlreport.write(os.path.join(folder, "trader-kr", "report.html"), htmlreport.demo_page(folder))
+    if en:                                  # 영어판 위치는 EN_OUTRO 가 말한다
+        htmlreport.write(os.path.join(folder, "trader-kr", "report.en.html"),
+                         htmlreport.english(htmlreport.demo_page, folder))
 
     show("")
     show("8단계와 한 번에 보기를 모두 돌렸습니다. 만든 파일: %s" % os.path.join(os.path.abspath(folder), "trader-kr"))

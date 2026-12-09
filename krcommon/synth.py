@@ -47,8 +47,13 @@ def random_day(day, start_price, rng, vol=0.0011):
         c = min(max(c, 26000), 36000)
         h = max(o, c) + TICK * rng.choice((0, 0, 1))
         l = min(o, c) - TICK * rng.choice((0, 0, 1))
-        v = 60000 if m == 0 else rng.randint(1000, 6000)
-        out.append(_bar(day, m, o, h, l, c, v))
+        # 거래량: 첫 1분은 동시호가 몫으로 크게, 나머지는 많이 움직인 봉일수록 많이 거래된다.
+        # 난수를 뽑는 차례는 예전과 같아서 (첫 봉은 뽑지 않음) 가격 경로가 바뀌지 않는다.
+        if m == 0:
+            v = 20000
+        else:
+            v = rng.randint(1000, 6000) * (1 + 3.0 * abs(c - o) / (o * vol))
+        out.append(_bar(day, m, o, h, l, c, int(v)))
         px = c
     for m in range(380, 389):
         out.append(_bar(day, m, px, px, px, px, 0))

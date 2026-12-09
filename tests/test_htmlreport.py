@@ -20,6 +20,14 @@ def read(path):
         return json.load(fh)
 
 
+def korean_left(page, allowed):
+    """allowed (파일에서 그대로 옮긴 한국어 글) 를 지우고도 남는 한글 조각들."""
+    body = re.sub(r"<script.*?</script>", "", page, flags=re.S)
+    for a in sorted(allowed, key=len, reverse=True):
+        body = body.replace(htmlreport.esc(a), "")
+    return re.findall(r"[^<>'\"]*[가-힣][^<>'\"]*", body)
+
+
 def fan_data(page, fan_id="fan1"):
     m = re.search(r"<script type='application/json' id='%s'>(.*?)</script>" % fan_id, page, re.S)
     return json.loads(m.group(1)) if m else None
@@ -77,8 +85,48 @@ class FromDemo(unittest.TestCase):
         self.assertIn(htmlreport.signed_won(s["pnl_net"]), self.page)
         lab = read(self.k("lab.json"))
         idle = sum(1 for r in lab["table"] if not r["trades"])
-        self.assertIn("나머지 %d개 규칙은" % idle, self.page)
+        if idle:
+            self.assertIn("나머지 %d개 규칙은" % idle, self.page)
+        else:
+            self.assertNotIn("나머지 0개", self.page)
         self.assertIn("%+.3fR" % lab["oos"]["avg_R_net"], self.page)
+
+    def test_lab_charts_come_from_lab_json(self):
+        lab = read(self.k("lab.json"))
+        done = [f for f in lab["folds"] if f.get("rule") and f.get("test_avg_R_net") is not None]
+        down = sum(1 for f in done if f["test_avg_R_net"] < f["train_avg_R_net"])
+        self.assertIn("워크포워드 %d번: 확인할 때 성적이 고를 때보다 낮았던 것 %d번" % (len(done), down), self.page)
+        for f in done:
+            self.assertIn("%+.3f, %d건" % (f["test_avg_R_net"], f["test_trades"]), self.page)
+        groups = htmlreport.knob_groups(lab["table"])
+        self.assertEqual(len(groups), 5)                 # 시가 범위, 손절, 목표, 거래량 조건, 비용 필터
+        for _, rows in groups:
+            self.assertEqual(sum(len(vs) for _, vs, _ in rows), sum(1 for r in lab["table"] if r["trades"]))
+            for _, vs, _ in rows:
+                self.assertIn("평균 %+.2f" % (sum(vs) / len(vs)), self.page)
+        top = max(r["avg_R_net"] for r in lab["table"] if r["trades"])
+        self.assertEqual(top < 0, "0 위로 올라가지 않았습니다" in self.page)
+
+    def test_example_journal_is_synthetic_and_kept_apart(self):
+        rows = htmlreport.read_jsonl(self.k("journal-example.jsonl"))
+        self.assertGreaterEqual(len(rows), htmlreport.MIN_TREND)
+        self.assertTrue(all(r.get("example") and r["symbol"].startswith("SYN") for r in rows))
+        self.assertEqual(len(htmlreport.read_jsonl(self.k("journal.jsonl"))), 1)      # 7단계 일지와 섞지 않는다
+        cfg = krx.read_config(self.k("config.json"))
+        s, _ = journal.summarize(rows, cfg)
+        self.assertEqual((s["late"]["count"], s["stop_breaches"]["count"], s["flat_violations"], s["oversize"]),
+                         (6, 2, 1, 0))                 # NOTE_EXAMPLE 이 말하는 대로
+        self.assertIn(htmlreport.esc(htmlreport.NOTE_EXAMPLE), self.page)
+        self.assertIn("예시 일지 (합성) %d건" % s["closed"], self.page)
+        self.assertIn(htmlreport.esc("비용이 가져간 돈 %s" % krx.won(s["costs"])), self.page)
+        self.assertIn("journal-example.jsonl", self.page)             # 자료 줄에 이름이 있다
+        pairs = htmlreport.closed_in_order(rows, cfg)
+        total = sum(e["R_net"] for _, e in pairs)
+        self.assertIn("모든 거래 %+.1fR" % total, self.page)
+        for name, said in (("README.md", "다시 적용한 거래 %d건으로 예시 일지" % len(rows)),
+                           ("README.en.md", "from the %d trades the time machine got" % len(rows))):
+            with open(os.path.join(ROOT, name), encoding="utf-8") as fh:
+                self.assertIn(said, " ".join(fh.read().split()), name)      # README 의 건수도 이 실행 그대로
 
     def test_fan_chart_carries_the_replay_bands(self):
         tm = read(self.k("timemachine.json"))
@@ -120,10 +168,34 @@ class FromDemo(unittest.TestCase):
         finally:
             os.chdir(old)
 
+    def copied_korean(self, tm_path, risk_path):
+        """영어 쪽에도 한국어로 남는 글: 판정 문장과 위험 점검 줄 (파일 그대로), 한국어 쪽 링크."""
+        allowed = ["한국어"]
+        for tm, rk in ((read(tm_path), read(risk_path)),):
+            allowed.append(" ".join([tm["verdict"]] + tm.get("verdict_notes", [])))
+            res = rk["results"][0]
+            allowed += res["info"] + res["warnings"] + res["reasons"]
+        allowed.append(read(self.k("lab.json"))["verdict"])
+        return allowed
+
+    def test_english_page_keeps_only_the_copied_korean(self):
+        page = htmlreport.english(htmlreport.demo_page, self.dir)
+        self.assertIn("<html lang='en'>", page)
+        self.assertEqual(korean_left(page, self.copied_korean(self.k("timemachine.json"), self.k("state/risk.json"))), [])
+        lab, tm = read(self.k("lab.json")), read(self.k("timemachine.json"))
+        self.assertIn("averaged %+.3fR after costs" % lab["oos"]["avg_R_net"], page)
+        self.assertIn("target first %s" % htmlreport.pct(tm["mc"]["p_target"], 1), page)
+        self.assertIn(htmlreport.esc(htmlreport.NOTE_SYNTH_EN), page)
+        self.assertIn("(copied from the file, in Korean)", page)
+        self.assertIn("ORB15 mid-stop 1R cost-filter", page)      # lab.py 이름 'ORB15 중간손절 1R 비용필터' 의 영어
+        self.assertIn("late entry (20 min)", page)                # journal.py 의 '늦은 진입 20분'
+        self.assertEqual(htmlreport._LANG[0], "ko")               # 끝나면 한국어로 돌아온다
+
     def test_site_pages_link_to_each_other_and_say_synthetic(self):
         out = os.path.join(self.tmp, "_site")
         paths = htmlreport.site(self.dir, out, "https://github.com/OWNER/REPO")
-        self.assertEqual(sorted(os.path.basename(p) for p in paths), ["index.html", "today.html"])
+        self.assertEqual(sorted(os.path.relpath(p, out).replace(os.sep, "/") for p in paths),
+                         ["en/index.html", "en/today.html", "index.html", "today.html"])
         with open(os.path.join(out, "index.html"), encoding="utf-8") as fh:
             index = fh.read()
         with open(os.path.join(out, "today.html"), encoding="utf-8") as fh:
@@ -141,6 +213,27 @@ class FromDemo(unittest.TestCase):
         self.assertIn("SYN001 합성종목: 위험 점검 PASS, 119주", index)
         self.assertIn("1. SYN001 합성종목: 위험 점검 PASS, 119주", today)
         self.assertEqual(fan_data(today)["bands"], read(self.k("today/SYN001/timemachine.json"))["mc"]["bands"])
+        self.assertIn("<a href='en/index.html'>English</a>", index)
+        self.assertIn("<a href='en/today.html'>English</a>", today)
+        en = {}
+        for name in ("index", "today"):
+            with open(os.path.join(out, "en", name + ".html"), encoding="utf-8") as fh:
+                en[name] = fh.read()
+        self.assertIn("<span class='here'>Demo: the 8 steps</span><a href='today.html'>", en["index"])
+        self.assertIn("<a href='index.html'>Demo: the 8 steps</a><span class='here'>", en["today"])
+        self.assertIn("<a href='../index.html'>한국어</a>", en["index"])
+        self.assertIn("<a href='../today.html'>한국어</a>", en["today"])
+        self.assertIn("SYN001 (synthetic): risk check PASS, 119 shares", en["index"])
+        self.assertIn("1. SYN001 (synthetic): risk check PASS, 119 shares", en["today"])
+        self.assertEqual(fan_data(en["today"]), fan_data(today))
+        for name, files in (("index", (self.k("timemachine.json"), self.k("state/risk.json"))),
+                            ("today", (self.k("today/SYN001/timemachine.json"), self.k("today/SYN001/risk.json")))):
+            page = en[name]
+            self.assertIn(htmlreport.esc(htmlreport.SITE_INTRO_EN), page)
+            self.assertIn(htmlreport.esc(htmlreport.NOTE_SYNTH_EN), page)
+            self.assertIn("<a href='https://github.com/OWNER/REPO'>Repository</a>", page)
+            self.assertEqual(re.findall(r"https?://[^'\"<\s]+", page), ["https://github.com/OWNER/REPO"])
+            self.assertEqual(korean_left(page, self.copied_korean(*files)), [], name)
 
     def test_site_refuses_anything_but_the_synthetic_demo(self):
         """공개용 쪽은 합성 자료로만: 데모 표시가 없거나, 재생 파일 하나라도 토스 자료면 멈춘다."""
@@ -223,6 +316,49 @@ class Pieces(unittest.TestCase):
         self.assertIn(htmlreport.NOTE_TOSS, page)
         with self.assertRaises(htmlreport.ReportError):
             htmlreport.today_page(None)
+
+    def journal_rows(self, n):
+        rows = []
+        for i in range(n):
+            day = "2026-09-%02d" % (i + 1)
+            rows.append({"id": "%s-SYN001-1" % day.replace("-", ""), "symbol": "SYN001", "name": "합성종목", "date": day,
+                         "setup": "시가 범위 돌파", "signal_time": "10:00", "entry_time": "10:00" if i else "10:30",
+                         "entry_price": 10000, "plan_entry": 10000, "qty": 100, "stop": 9900, "target": 10200,
+                         "flat_by": "15:15", "exit_price": 10200 if i % 2 else 9900, "exit_time": "11:00",
+                         "reason": "target" if i % 2 else "stop"})
+        p = os.path.join(self.tmp, "journal.jsonl")
+        with open(p, "w", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+        return rows, p
+
+    def test_journal_trend_needs_enough_closed_trades(self):
+        cfg = dict(krx.CONFIG_DEFAULTS)
+        rows, _ = self.journal_rows(htmlreport.MIN_TREND - 1)
+        self.assertEqual(htmlreport.journal_trend_section(rows, cfg), "")
+        rows, _ = self.journal_rows(htmlreport.MIN_TREND)
+        sec = htmlreport.journal_trend_section(rows, cfg)
+        self.assertIn("거래 일지 추이 %d건" % htmlreport.MIN_TREND, sec)
+        self.assertIn("늦은 진입", sec)
+        self.assertNotIn(htmlreport.esc(htmlreport.NOTE_EXAMPLE), sec)
+
+    def test_journal_command_draws_your_own_journal(self):
+        _, p = self.journal_rows(8)
+        out = os.path.join(self.tmp, "journal.html")
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = htmlreport.main(["journal", "--journal", p, "--config", os.path.join(self.tmp, "none.json"),
+                                    "--out", out])
+        self.assertEqual(code, 0, err.getvalue())
+        with open(out, encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertIn(htmlreport.esc(htmlreport.NOTE_OWN), page)
+        self.assertNotIn(htmlreport.NOTE_SYNTH, page)
+        self.assertIn("거래 일지 추이 8건", page)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(htmlreport.main(["journal", "--journal", os.path.join(self.tmp, "no.jsonl"),
+                                              "--out", out]), 1)
+            self.assertEqual(htmlreport.main(["journal", "--journal", p, "--since", "2027-01-01", "--out", out]), 1)
 
     def test_axis_ticks_are_round(self):
         self.assertEqual(htmlreport.ticks(-0.97, 0.08), [-0.75, -0.5, -0.25, 0.0])
