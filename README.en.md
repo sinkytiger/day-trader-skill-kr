@@ -104,15 +104,20 @@ and the demo do not.
 
 The demo also writes `trader-kr-demo/trader-kr/report.html`, and with `--en` an English copy, `report.en.html`: the
 same results as one page of charts. It shows the price band of the replays (hover to see the numbers at
-each time), the limit that set the share count, the risk check, the journal and three lab charts (one dot per rule;
+each time), the R of each trade when the same rule is applied to past sessions and its target share (95% CI against
+break-even), the limit that set the share count, the risk check, the journal and three lab charts (one dot per rule;
 train against test score for each walk-forward round; score by each setting that makes up a rule). Journal trends
 (cumulative R after costs, rule breaks per week, what the costs took) need many trades, so the demo builds a
 synthetic example journal from the 49 trades the time machine got by applying the same rule to past sessions, with
 six late entries, two ignored stops and one missed flat-by time mixed in on purpose. Each chart has a table view.
+Hover a dot or bar, or tab to a chart and use the arrow keys, to see its numbers; if your computer is set to dark
+mode, the charts turn dark too.
 Numbers are copied from the files each skill wrote; verdict sentences are copied too, so they stay in Korean. The page
 loads no outside fonts or scripts, so it opens offline. Asking Claude "오늘 장 봐 줘" on live data writes
 `trader-kr/today/report.html` in the same layout, and `python krcommon/htmlreport.py journal --en` draws your own
-journal to `trader-kr/journal.html`. Both hold your own data, so keep them to yourself. In a Codespace, open the file
+journal to `trader-kr/journal.html`. `python krcommon/htmlreport.py lab --en` draws your lab results and locked rules
+(forward tests) to `trader-kr/lab.html`: cumulative R since the lock, trades left before the verdict, and the 95% CI
+the verdict uses. All of these hold your own data, so keep them to yourself. In a Codespace, open the file
 and press Show Preview at the top right of the editor (the Live Preview extension is installed with the Codespace).
 
 [![Top of the demo's chart page in English: price band of the replays and which side was hit first (synthetic data)](docs/report.en.png)](https://sinkytiger.github.io/day-trader-skill-kr/en/)

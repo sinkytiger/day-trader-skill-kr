@@ -76,15 +76,17 @@ git clone https://github.com/sinkytiger/day-trader-skill-kr.git && cd day-trader
 ```
 
 같은 결과를 그림으로도 남긴다. 데모가 끝나면 `trader-kr-demo/trader-kr/report.html` 을 브라우저로 연다. 남은 장 재생의
-가격 띠 (마우스를 올리면 그 시각의 숫자가 뜬다), 수량을 정한 한도, 위험 점검, 거래 일지, 실험실 그림 셋 (규칙별 점,
-워크포워드마다 고를 때와 확인할 때의 성적, 규칙을 이루는 선택별 성적) 이 한 쪽에 있고, 그림마다 같은 숫자를 표로도 볼 수
-있다. 일지 추이 그림 (비용 뺀 R 누적, 주마다 어긴 거래, 비용이 가져간 돈) 은 거래가 여러 건이어야 의미가 있어서, 데모는
+가격 띠 (마우스를 올리면 그 시각의 숫자가 뜬다), 같은 규칙을 지난 거래일에 다시 적용한 거래마다의 R 과 목표 비율 (95% 구간과
+본전선), 수량을 정한 한도, 위험 점검, 거래 일지, 실험실 그림 셋 (규칙별 점, 워크포워드마다 고를 때와 확인할 때의 성적,
+규칙을 이루는 선택별 성적) 이 한 쪽에 있고, 그림마다 같은 숫자를 표로도 볼 수 있다. 점과 막대에 마우스를 올리거나 그림을
+골라 (Tab) 화살표 키를 누르면 숫자 상자가 뜨고, 컴퓨터가 어두운 화면이면 그림도 어둡게 바뀐다. 일지 추이 그림 (비용 뺀 R 누적, 주마다 어긴 거래, 비용이 가져간 돈) 은 거래가 여러 건이어야 의미가 있어서, 데모는
 타임머신이 같은 규칙을 지난 거래일에 다시 적용한 거래 49건으로 예시 일지 (`journal-example.jsonl`, 합성) 를 만들고 늦은
 진입 6건, 손절 어김 2건, 청산 시각 넘김 1건을 일부러 섞어 그린다. 숫자와 판정 문장은 각 스킬이 남긴 파일 그대로 옮긴다.
 외부 글꼴이나 스크립트를 불러오지 않아 인터넷 없이도 열린다. `python krcommon/demo.py --en` 은 영어판 `report.en.html` 도
 쓴다 (판정 문장은 파일 그대로 한국어). 실제 시세로 "오늘 장 봐 줘" 를 하면 `trader-kr/today/report.html` 이 같은 모양으로
-생기고, 본인 일지는 `python krcommon/htmlreport.py journal` 이 `trader-kr/journal.html` 로 그린다. 둘 다 본인 자료가 들어
-있으니 본인만 보고 공유하거나 게시하지 않는다.
+생기고, 본인 일지는 `python krcommon/htmlreport.py journal` 이 `trader-kr/journal.html` 로 그린다. 실험실 결과와 잠근 규칙
+(미래 검증) 은 `python krcommon/htmlreport.py lab` 이 `trader-kr/lab.html` 로 그린다: 잠근 뒤 거래마다 더한 R, 판정까지 남은
+건수, 판정 기준인 95% 구간. 모두 본인 자료가 들어 있으니 본인만 보고 공유하거나 게시하지 않는다.
 
 [![데모가 쓴 그림 화면의 윗부분: 남은 장 재생 가격 띠와 먼저 닿은 쪽 막대 (합성 자료)](docs/report.ko.png)](https://sinkytiger.github.io/day-trader-skill-kr/)
 
@@ -418,7 +420,7 @@ krcommon/               krx.py (시장 규칙), toss.py (토스증권 시세), t
                         bars.py (1분봉 캐시, 5분봉), data.py,
                         dart.py (그날 공시), dartdoc.py (공시 원문, 개인 정보 가림), watch.py (관심 종목과 기간), financials.py (DART 사업보고서 재무제표, 시가총액), krxdata.py (KRX 공식 일봉), kis.py (한국투자증권 모의투자), keys.py (키 등록), liquidity.py (호가창),
                         doctor.py (연결 점검), demo.py (키 없이 8단계), synth.py (합성 1분봉),
-                        htmlreport.py (결과 그림 화면: report.html, report.en.html, 일지 journal.html)
+                        htmlreport.py (결과 그림 화면: report.html, report.en.html, 일지 journal.html, 실험실 lab.html)
 tests/                  unittest, 가짜 토스증권 서버
 docs/                   demo.ko.gif, demo.en.gif, today-card.*.png (데모 출력 그림), make_demo_gif.py (그림 만들기, Pillow 필요),
                         report.ko.png, report.en.png (데모 그림 화면)

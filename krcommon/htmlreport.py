@@ -7,13 +7,15 @@
         --risk trader-kr/state/risk.json --timemachine trader-kr/timemachine.json \\
         --journal trader-kr/journal.jsonl --lab trader-kr/lab.json --out trader-kr/report.html
     python krcommon/htmlreport.py journal         # 본인 거래 일지를 trader-kr/journal.html 로 (추이 그림 포함)
-    python krcommon/htmlreport.py files ... --en  # 영어로 (today, files, journal 모두. 판정 문장은 파일 그대로 한국어)
+    python krcommon/htmlreport.py lab             # 실험실 결과와 잠근 규칙(미래 검증)을 trader-kr/lab.html 로
+    python krcommon/htmlreport.py files ... --en  # 영어로 (today, files, journal, lab 모두. 판정 문장은 파일 그대로 한국어)
     python krcommon/htmlreport.py site --demo trader-kr-demo --out _site --repo https://github.com/OWNER/REPO
                                                   # 데모 폴더로 공개용 쪽 (index.html, today.html, en/ 의 영어판 둘)
 
 숫자는 각 스킬이 남긴 JSON 에서만 읽고 새로 판단하지 않는다. 판정 문장도 그 파일의 것을 그대로 옮긴다.
 표준 라이브러리만 쓰고 네트워크를 쓰지 않는다 (외부 글꼴·스크립트·이미지 없음). 그림은 SVG 이고,
 그림마다 같은 숫자를 표로도 볼 수 있다. 파일 하나를 못 읽으면 그 부분만 빼고, 뺐다고 화면에 적는다.
+점·막대에 마우스를 올리거나 그림을 골라(Tab) 화살표 키를 누르면 숫자 상자가 뜬다. 컴퓨터가 어두운 화면이면 그림도 어둡게.
 토스증권 시세로 만든 화면은 본인 매매 참고용이다: 공유하거나 게시하지 않는다 (화면 아래에도 적는다).
 site 는 demo.py 가 만든 합성 자료 폴더만 받는다: 데모 표시 파일이 없거나 파일 하나라도 합성 자료가 아니면 멈춘다.
 """
@@ -37,6 +39,12 @@ from krcommon import krx  # noqa: E402
 ACC, ACC_BG = "#1F6B4A", "#EAF4EE"
 INK, INK2, INK3, MUTE, LINE, GRID = "#262626", "#595959", "#7F7F7F", "#A6A6A6", "#D9D9D9", "#ECECEC"
 W = 760                     # SVG 좌표 폭. 화면에서는 폭 100% 로 늘고 준다
+# 어두운 화면 (컴퓨터 설정이 어두우면): 밝은 색 -> 어두운 색. 그림 속 색 속성도 이 표로 바꾼다 (CSS 가 속성을 이긴다).
+# 초록과 회색 막대·점 (#3FB57F, #6E6E6E) 은 어두운 바탕 #171717 에서 색약 구분 ΔE 15.9, 대비 3:1 이상 (dataviz 검사기).
+SURFACE_DARK = "#171717"
+DARK = {"#fff": SURFACE_DARK, ACC: "#3FB57F", INK: "#E6E6E6", INK2: "#BDBDBD", INK3: "#6E6E6E", MUTE: "#4D4D4D",
+        LINE: "#3A3A3A", GRID: "#2A2A2A"}
+DARK_TEXT = {INK3: "#9A9A9A", MUTE: "#8A8A8A"}      # 글자로 쓴 회색은 더 밝게 (작은 글자도 읽히게)
 FONT = "'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif"
 TODAY_OUT = "trader-kr/today/report.html"
 DEMO_MARK = ".trader-kr-demo"   # demo.py 가 자기가 만든 폴더에 남기는 표시 (demo.MARK 와 같다)
@@ -220,9 +228,9 @@ def text_w(s, size):
     return sum(size * (1.0 if ord(ch) > 0x2E80 else 0.6) for ch in str(s))
 
 
-def t(x, y, s, size=13, fill=INK2, anchor="start", weight=400):
-    return ("<text x='%.1f' y='%.1f' font-size='%d' fill='%s' text-anchor='%s' font-weight='%d'>%s</text>"
-            % (x, y, size, fill, anchor, weight, esc(s)))
+def t(x, y, s, size=13, fill=INK2, anchor="start", weight=400, cls=None):
+    return ("<text x='%.1f' y='%.1f' font-size='%d' fill='%s' text-anchor='%s' font-weight='%d'%s>%s</text>"
+            % (x, y, size, fill, anchor, weight, " class='%s'" % cls if cls else "", esc(s)))
 
 
 def nice_step(span, want=5):
@@ -347,8 +355,8 @@ def touch_svg(mc):
         W, H, esc(tr("한쪽에 닿은 재생 중 목표 먼저 %s, 손절 먼저 %s", "Of the replays that touched a side: target first %s, "
                      "stop first %s") % (pct(share), pct(1 - share))))]
     wa = W * share
-    segs = [(0, wa - 1, ACC, tr("목표 먼저 %s", "target first %s") % pct(share), "#fff"),
-            (wa + 1, W - wa - 1, INK3, tr("손절 먼저 %s", "stop first %s") % pct(1 - share), "#fff")]
+    segs = [(0, wa - 1, ACC, tr("목표 먼저 %s", "target first %s") % pct(share), "on-acc"),
+            (wa + 1, W - wa - 1, INK3, tr("손절 먼저 %s", "stop first %s") % pct(1 - share), "on-grey")]
     bx = W * be if be is not None else None
     for k, (x, w, col, label, tc) in enumerate(segs):
         if w <= 0:
@@ -360,7 +368,7 @@ def touch_svg(mc):
         x0 = x + 8 if k == 0 else x + w - 8 - tw
         crosses = bx is not None and x0 - 4 <= bx <= x0 + tw + 4
         if tw + 16 < w and not crosses:
-            s.append(t(x0, y + 18, label, 12, tc, "start", 700))
+            s.append(t(x0, y + 18, label, 12, "#fff", "start", 700, tc))
     if be is not None:
         s.append("<line x1='%.1f' x2='%.1f' y1='%d' y2='%d' stroke='%s' stroke-width='2'/>" % (bx, bx, y - 8, y + bh + 6, INK))
         label = tr("본전 %s", "break-even %s") % pct(be)
@@ -423,7 +431,8 @@ def replay_section(tm, fan_id):
             text = " ".join([text] + list(tm["verdict_notes"]))
         out.append(quote(as_printed(("타임머신이 낸 판정", "Time machine's verdict")), text))
     hist = tm.get("history") or {}
-    if hist.get("triggered"):
+    block = history_block(hist)
+    if hist.get("triggered") and not block:
         ci = hist.get("target_share_ci") or [None, None]
         line = tr("같은 규칙을 지난 %s 거래일에 다시 적용: 신호 %s번, 목표 %s · 손절 %s · 시간 청산 %s. 목표 비율 %s",
                   "The same rule on the past %s sessions: %s signals, target %s · stop %s · flat-by exit %s. "
@@ -437,7 +446,147 @@ def replay_section(tm, fan_id):
     if _LANG[0] != "en":
         for note in tm.get("verdict_notes") or []:
             out.append("<p class='note'>%s</p>" % esc(note))
+    out.append(block)
     out.append("</section>")
+    return "".join(out)
+
+
+# ---------------------------------------------------------------- 그림: 같은 규칙을 지난 거래일에
+
+OUTCOME_TM = {"target": ("목표", "target"), "stop": ("손절", "stop"), "close": ("시간 청산", "flat-by exit")}
+
+
+def outcome_tm(code):
+    pair = OUTCOME_TM.get(code)
+    return tr(*pair) if pair else str(code)
+
+
+def history_rows(hist):
+    return sorted((x for x in hist.get("trades") or [] if x.get("R_net") is not None),
+                  key=lambda x: (x.get("date") or "", x.get("time") or ""))
+
+
+def history_svg(rows):
+    """타임머신이 같은 규칙을 지난 거래일에 다시 적용한 거래마다 비용 뺀 R (날짜순 막대).
+    목표는 초록, 손절은 회색, 시간 청산은 빈 막대 (색만으로 가르지 않게 모양도 다르다)."""
+    lo, hi = r_range([x["R_net"] for x in rows])
+    L, Rm, T, B, H = 46, 12, 12, 30, 230
+    pw, ph = W - L - Rm, H - T - B
+    n = len(rows)
+    slot = pw / float(n)
+    bw = max(3.0, min(12.0, slot * 0.6))
+
+    def Y(v):
+        return T + ph * (hi - v) / float(hi - lo)
+    s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (W, H, esc(tr(
+        "같은 규칙을 지난 거래일에 다시 적용한 거래마다 비용 뺀 R", "R after costs for each trade of the same rule on past sessions")))]
+    for v in ticks(lo, hi, 5):
+        s.append("<line x1='%d' x2='%d' y1='%.1f' y2='%.1f' stroke='%s'/>" % (L, L + pw, Y(v), Y(v), GRID))
+        s.append(t(L - 8, Y(v) + 4, "%g" % (v + 0.0), 11, INK3, "end"))
+    for i, x in enumerate(rows):
+        cx = L + slot * (i + 0.5)
+        y0, y1 = sorted((Y(0), Y(x["R_net"])))
+        tip = "%s %s %s: %+.2fR" % (x.get("date") or "", x.get("time") or "", outcome_tm(x.get("outcome")), x["R_net"])
+        if x.get("outcome") in ("target", "stop"):
+            s.append("<rect x='%.1f' y='%.1f' width='%.1f' height='%.1f' rx='%.1f' fill='%s'><title>%s</title></rect>"
+                     % (cx - bw / 2.0, y0, bw, max(y1 - y0, 1.0), min(2.0, bw / 2.0),
+                        ACC if x["outcome"] == "target" else INK3, esc(tip)))
+        else:
+            s.append("<rect x='%.1f' y='%.1f' width='%.1f' height='%.1f' rx='%.1f' fill='#fff' stroke='%s' "
+                     "stroke-width='1.5'><title>%s</title></rect>"
+                     % (cx - bw / 2.0 + 0.75, y0 - 1.5 if y1 - y0 < 3 else y0 + 0.75, bw - 1.5, max(y1 - y0 - 1.5, 3.0),
+                        min(2.0, bw / 2.0), INK3, esc(tip)))
+    s.append("<line x1='%d' x2='%d' y1='%.1f' y2='%.1f' stroke='%s' stroke-width='1.5' stroke-dasharray='6 5'/>"
+             % (L, L + pw, Y(0), Y(0), INK))
+    for i in sorted(set(int(round(v)) for v in ticks(0, n - 1, 6))):
+        s.append(t(L + slot * (i + 0.5), T + ph + 18, (rows[i].get("date") or "")[5:], 11, INK3, "middle"))
+    s.append("</svg>")
+    return "".join(s)
+
+
+def share_side(hist):
+    """목표 비율의 95% 구간이 본전 비율에 대해 어디 있나: 'in' | 'above' | 'below' | None."""
+    ci, be = hist.get("target_share_ci"), hist.get("break_even_share")
+    if not ci or be is None or hist.get("target_share") is None:
+        return None
+    return "in" if ci[0] <= be <= ci[1] else "above" if ci[0] > be else "below"
+
+
+def share_svg(hist):
+    """목표 비율 (목표 / (목표 + 손절)) 의 점과 95% 구간, 본전 비율의 세로선."""
+    sh, (a, b), be = hist["target_share"], hist["target_share_ci"], hist["break_even_share"]
+    L, Rm, H, y = 16, 16, 100, 58
+    pw = W - L - Rm
+
+    def X(v):
+        return L + pw * v
+    s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (W, H, esc(tr(
+        "목표 비율 %s, 95%% 구간 %s~%s, 본전 %s", "Target share %s, 95%% CI %s to %s, break-even %s")
+        % (pct(sh), pct(a), pct(b), pct(be))))]
+    for k in range(6):
+        v = k / 5.0
+        s.append("<line x1='%.1f' x2='%.1f' y1='30' y2='%d' stroke='%s'/>" % (X(v), X(v), y + 16, GRID))
+        s.append(t(X(v), H - 6, pct(v), 11, INK3, "start" if k == 0 else "end" if k == 5 else "middle"))
+    s.append("<line x1='%.1f' x2='%.1f' y1='%d' y2='%d' stroke='%s' stroke-width='2'/>" % (X(a), X(b), y, y, ACC))
+    for c in (a, b):
+        s.append("<line x1='%.1f' x2='%.1f' y1='%d' y2='%d' stroke='%s' stroke-width='2'/>" % (X(c), X(c), y - 7, y + 7, ACC))
+    s.append("<line x1='%.1f' x2='%.1f' y1='24' y2='%d' stroke='%s' stroke-width='2'/>" % (X(be), X(be), y + 16, INK))
+    label = tr("본전 %s (비용 전)", "break-even %s (before costs)") % pct(be)
+    anchor = "start" if X(be) < 90 else "end" if X(be) > W - 90 else "middle"
+    s.append(t(X(be), 16, label, 12, INK, anchor, 700))
+    s.append("<circle cx='%.1f' cy='%d' r='6' fill='%s' stroke='#fff' stroke-width='2'><title>%s</title></circle>"
+             % (X(sh), y, ACC, esc(tr("목표 비율 %s (95%% 구간 %s~%s)", "target share %s (95%% CI %s to %s)")
+                                   % (pct(sh), pct(a), pct(b)))))
+    s.append(t(X(b) + 10, y + 4, tr("목표 비율 %s", "target share %s") % pct(sh), 12, INK, "start", 700)
+             if X(b) + 120 < W else t(X(a) - 10, y + 4, tr("목표 비율 %s", "target share %s") % pct(sh), 12, INK, "end", 700))
+    s.append("</svg>")
+    return "".join(s)
+
+
+def history_block(hist):
+    """같은 규칙을 지난 거래일에: 거래마다 R 막대, 목표 비율과 본전, 표. 거래가 MIN_TREND 건 미만이면 빈 글."""
+    rows = history_rows(hist)
+    if len(rows) < MIN_TREND:
+        return ""
+    title = tr("같은 규칙을 지난 %s 거래일에: %d건, 비용 뺀 평균 %+.3fR",
+               "The same rule on the past %s sessions: %d trades, %+.3fR on average after costs") % (
+        hist.get("sessions"), len(rows), hist.get("avg_R_net") if hist.get("avg_R_net") is not None else 0)
+    ci = hist.get("avg_R_net_ci")
+    if ci:
+        title += tr(" (95%% 구간 %+.3f ~ %+.3f)", " (95%% CI %+.3f to %+.3f)") % tuple(ci)
+    out = ["<h3>%s</h3>" % esc(title)]
+    out.append("<p class='sub'>%s</p>" % esc(tr(
+        "신호 %s번: 목표 %s · 손절 %s · 시간 청산 %s. 가로축은 거래 순서(날짜순)이고 막대 하나가 거래 하나입니다.",
+        "%s signals: target %s · stop %s · flat-by exit %s. Across: trades in date order, one bar per trade.")
+        % (hist.get("triggered"), hist.get("target"), hist.get("stop"), hist.get("close"))))
+    out.append("<div class='legend'><span class='k bar'></span>%s<span class='k bar grey'></span>%s"
+               "<span class='k bar hollow'></span>%s<span class='k dash'></span>%s</div>" % tuple(esc(x) for x in (
+                   tr("목표", "target"), tr("손절", "stop"), tr("시간 청산", "flat-by exit"), "0R")))
+    out.append("<div class='chart'>%s</div>" % history_svg(rows))
+    side = share_side(hist)
+    if side:
+        sh, (a, b), be = hist["target_share"], hist["target_share_ci"], hist["break_even_share"]
+        if side == "in":
+            head = tr("목표 비율 %s: 95%% 구간 %s~%s 가 본전 %s 를 포함해 본전과 구별되지 않습니다",
+                      "Target share %s: its 95%% CI (%s to %s) includes break-even (%s), so it cannot be told apart "
+                      "from break-even") % (pct(sh), pct(a), pct(b), pct(be))
+        else:
+            head = tr("목표 비율 %s: 95%% 구간 %s~%s 전체가 본전 %s %s",
+                      "Target share %s: its whole 95%% CI (%s to %s) is %s break-even (%s)")
+            head = head % ((pct(sh), pct(a), pct(b), pct(be), "위" if side == "above" else "아래") if _LANG[0] != "en"
+                           else (pct(sh), pct(a), pct(b), "above" if side == "above" else "below", pct(be)))
+        out.append("<div class='label'>%s</div>" % esc(head))
+        out.append("<p class='note'>%s</p>" % esc(tr(
+            "목표 비율 = 목표 ÷ (목표 + 손절), 시간 청산은 뺍니다. 본전 = 1 ÷ (1 + 목표 R), 비용을 빼기 전 기준입니다.",
+            "Target share = target ÷ (target + stop); flat-by exits are left out. Break-even = 1 ÷ (1 + target R), "
+            "before costs.")))
+        out.append("<div class='chart'>%s</div>" % share_svg(hist))
+    out.append(details(tr("지난 거래일 거래 %d건을 표로 보기", "See the %d past trades as a table") % len(rows), table(
+        [tr("날짜", "Date"), tr("신호", "Signal"), tr("진입", "Entry"), tr("손절", "Stop"), tr("목표", "Target"),
+         tr("결과", "Outcome"), "R", tr("R (비용 뺀)", "R after costs")],
+        [(x.get("date"), x.get("time"), px(x.get("entry")), px(x.get("stop")), px(x.get("target")),
+          outcome_tm(x.get("outcome")), "%+.2f" % x["R"] if x.get("R") is not None else "-", "%+.2f" % x["R_net"])
+         for x in rows], "num")))
     return "".join(out)
 
 
@@ -981,7 +1130,7 @@ def knobs_svg(groups):
     return "".join(s)
 
 
-def lab_section(lab):
+def lab_section(lab, head="h3"):
     oos, st = lab.get("oos") or {}, lab.get("settings") or {}
     table_ = lab.get("table") or []
     variants = {r.get("rule"): r["variant"] for r in table_ if r.get("variant")}
@@ -991,7 +1140,7 @@ def lab_section(lab):
                    "Strategy lab: the picked rules averaged %+.3fR after costs in the test periods") % oos["avg_R_net"]
     else:
         title = tr("실험실: 시험 기간 거래가 없습니다", "Strategy lab: no trades in the test periods")
-    out = ["<section><h3>%s</h3>" % esc(title)]
+    out = ["<section><%s>%s</%s>" % (head, esc(title), head)]
     out.append("<p class='sub'>%s</p>" % esc(tr(
         "시가 범위 돌파 규칙 %s가지를 종목 %d개, %s 거래일에 돌렸습니다. 앞 %s 거래일에서 성적이 가장 좋은 규칙을 "
         "고르고 뒤 %s 거래일에서 확인하기를 %d번. 1R = 진입가에서 손절가까지의 손실.",
@@ -1058,6 +1207,240 @@ def lab_section(lab):
               "%.3f" % r["p_holm"] if r.get("p_holm") is not None else "-") for r in rows], "num")))
     out.append("</section>")
     return "".join(out)
+
+
+# ---------------------------------------------------------------- 미래 검증 (lab.py forward)
+
+OUTCOME_FWD = {"stop": ("손절", "stop"), "gap": ("갭 손절", "gap stop"), "target": ("목표", "target"),
+               "flat": ("시간 청산", "flat-by exit")}
+FORWARD_NOTE = "잠근 뒤의 성적도 한 구간의 과거입니다. 미래를 약속하지 않습니다."
+FORWARD_NOTE_EN = "Results after the lock are still one stretch of the past. They promise nothing about the future."
+
+
+def outcome_fwd(code):
+    pair = OUTCOME_FWD.get(code)
+    return tr(*pair) if pair else str(code)
+
+
+def bar_end(slot):
+    """5분봉 번호 -> 그 봉이 끝나는 시각 (lab.py forward_report 와 같다)."""
+    m = 9 * 60 + 5 * (int(slot) + 1)
+    return "%02d:%02d" % (m // 60, m % 60)
+
+
+def forward_svg(res):
+    """잠근 뒤 거래마다 더한 비용 뺀 R. 가로축은 판정 건수까지 그려, 남은 거래를 회색 칸으로 보인다."""
+    trades = [x for x in res.get("trades") or [] if x.get("R_net") is not None]
+    judge = int(res.get("judge_trades") or 0)
+    n = len(trades)
+    if not n:
+        return None
+    cum = [0.0]
+    for x in trades:
+        cum.append(cum[-1] + x["R_net"])
+    N = max(n, judge)
+    lo, hi = r_range(cum)
+    end = tr("지금 %+.1fR, %d건", "now %+.1fR, %d trades") % (cum[-1], n)
+    L, Rm, T, B, H = 46, text_w(end, 12) + 20, 30, 30, 270      # 끝 글자(지금 ...)는 오른쪽 여백에
+    pw, ph = W - L - Rm, H - T - B
+
+    def X(i):
+        return L + pw * i / float(N)
+
+    def Y(v):
+        return T + ph * (hi - v) / float(hi - lo)
+    s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (W, H, esc(tr(
+        "잠근 뒤 거래마다 더한 비용 뺀 R, 판정까지 남은 거래", "Cumulative R after costs since the lock, and the trades "
+        "left before the verdict")))]
+    for v in ticks(lo, hi, 5):
+        s.append("<line x1='%d' x2='%d' y1='%.1f' y2='%.1f' stroke='%s'/>" % (L, L + pw, Y(v), Y(v), GRID))
+        s.append(t(L - 8, Y(v) + 4, "%g" % (v + 0.0), 11, INK3, "end"))
+    if judge > n:
+        s.append("<rect x='%.1f' y='%d' width='%.1f' height='%d' fill='%s' fill-opacity='0.6'/>"
+                 % (X(n), T, X(judge) - X(n), ph, GRID))
+        left = tr("판정까지 %d건 남음", "%d to go") % (judge - n)
+        if text_w(left, 12) + 12 < X(judge) - X(n):
+            # 끝 글자(지금 ...)가 위쪽에 있으면 아래쪽에 적는다
+            ly = T + ph - 10 if Y(cum[-1]) < T + ph / 2.0 else T + 18
+            s.append(t((X(n) + X(judge)) / 2.0, ly, left, 12, INK2, "middle"))
+    if judge:
+        s.append("<line x1='%.1f' x2='%.1f' y1='%d' y2='%d' stroke='%s' stroke-width='1.5' stroke-dasharray='4 4'/>"
+                 % (X(judge), X(judge), T - 8, T + ph, INK2))
+        s.append(t(X(judge), T - 14, tr("판정 %d건", "verdict at %d") % judge, 12, INK, "end" if judge == N else "middle",
+                   700))
+    s.append("<line x1='%d' x2='%d' y1='%.1f' y2='%.1f' stroke='%s' stroke-width='1.5' stroke-dasharray='6 5'/>"
+             % (L, L + pw, Y(0), Y(0), INK))
+    s.append("<polyline points='%s' fill='none' stroke='%s' stroke-width='2' stroke-linejoin='round' "
+             "stroke-linecap='round'/>" % (" ".join("%.1f,%.1f" % (X(i), Y(v)) for i, v in enumerate(cum)), ACC))
+    for i, x in enumerate(trades, 1):
+        tip = "%d. %s %s %s %s: %+.2fR (%s %+.2fR)" % (
+            i, x.get("date") or "", x.get("symbol") or "", bar_end(x.get("slot") or 0), outcome_fwd(x.get("outcome")),
+            x["R_net"], tr("누적", "running total"), cum[i])
+        s.append("<circle cx='%.1f' cy='%.1f' r='2.5' fill='%s'><title>%s</title></circle>" % (X(i), Y(cum[i]), ACC, esc(tip)))
+    if judge and n >= judge:
+        s.append("<circle cx='%.1f' cy='%.1f' r='6' fill='#fff' stroke='%s' stroke-width='2.5'><title>%s</title></circle>"
+                 % (X(judge), Y(cum[judge]), ACC, esc(tr("처음 %d건 합계 %+.2fR", "first %d trades: %+.2fR in total")
+                                                     % (judge, cum[judge]))))
+    s.append(t(L + pw + 8, Y(cum[-1]) + 4, end, 12, INK, "start", 700))
+    s.append("<line x1='%d' x2='%d' y1='%d' y2='%d' stroke='%s'/>" % (L, L + pw, T + ph, T + ph, LINE))
+    for i in ticks(0, N, 6):
+        s.append(t(X(i), T + ph + 18, "%d" % i, 11, INK3, "middle"))
+    s.append("</svg>")
+    return "".join(s)
+
+
+def forward_ci_svg(st):
+    """판정 기준을 그대로: 비용 뺀 평균 R 의 95% 구간이 0 의 오른쪽에 있어야 넘는다."""
+    rows = []
+    if st.get("ci") and st.get("avg_R_net") is not None:
+        rows.append((tr("지금까지 %d건", "so far, %d trades") % st["trades"], st["avg_R_net"], st["ci"], INK3))
+    j = st.get("judged")
+    if j and j.get("ci") and j.get("avg_R_net") is not None:
+        rows.append((tr("판정에 쓴 처음 %d건", "first %d trades (the verdict)") % j["trades"], j["avg_R_net"], j["ci"], ACC))
+    if not rows:
+        return None
+    lo, hi = r_range([v for _, m, ci, _ in rows for v in (m, ci[0], ci[1])])
+    right = [tr("%+.3f (%+.3f ~ %+.3f)", "%+.3f (%+.3f to %+.3f)") % (m, ci[0], ci[1]) for _, m, ci, _ in rows]
+    L, Rm, top, rh = 170, max([110] + [text_w(x, 12) + 20 for x in right]), 34, 40
+    pw = W - L - Rm
+    H = top + rh * len(rows) + 28
+
+    def X(v):
+        return L + pw * (v - lo) / float(hi - lo)
+    s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (W, H, esc(tr(
+        "비용 뺀 평균 R 과 95% 구간, 0 선", "Average R after costs with its 95% CI, and the zero line")))]
+    zero_axis(s, X, lo, hi, top - 8, top + rh * len(rows), top + rh * len(rows) + 18)
+    note = tr("구간 전체가 이 선 오른쪽이어야 넘음", "the whole CI must sit right of this line to pass")
+    if X(0) + 8 + text_w(note, 11) <= L + pw:
+        s.append(t(X(0) + 6, 16, note, 11, INK2))
+    else:
+        s.append(t(X(0) - 6, 16, note, 11, INK2, "end"))
+    for k, (label, m, ci, col) in enumerate(rows):
+        y = top + rh * k + rh / 2.0
+        s.append(t(0, y + 4, label, 12, INK, "start", 700 if col == ACC else 400))
+        s.append("<line x1='%.1f' x2='%.1f' y1='%.1f' y2='%.1f' stroke='%s' stroke-width='2'/>" % (X(ci[0]), X(ci[1]), y, y, col))
+        for c in ci:
+            s.append("<line x1='%.1f' x2='%.1f' y1='%.1f' y2='%.1f' stroke='%s' stroke-width='2'/>" % (X(c), X(c), y - 7, y + 7, col))
+        s.append("<circle cx='%.1f' cy='%.1f' r='6' fill='%s' stroke='#fff' stroke-width='2'><title>%s</title></circle>"
+                 % (X(m), y, col, esc("%s: %s" % (label, right[k]))))
+        s.append(t(L + pw + 12, y + 4, right[k], 12, INK))
+    s.append("</svg>")
+    return "".join(s)
+
+
+def forward_cost_line(c):
+    c = c or {}
+    return tr("비용: 수수료 %s, 매도세 %s, 손절·시간 청산 %d칸 밀림, 갭은 시가 체결.",
+              "Costs: commission %s, sell tax %s, stops and flat-by exits slip %d tick(s), gaps fill at the open.") % (
+        krx.pct_str(c.get("commission_rate") or 0, 3), krx.pct_str(c.get("sell_tax_rate") or 0, 2), c.get("slip_ticks") or 0)
+
+
+def forward_title(name, res):
+    st = res.get("stats") or {}
+    n, judge, j = st.get("trades") or 0, res.get("judge_trades") or 0, st.get("judged")
+    code = res.get("verdict")
+    if code in ("PASS", "FAIL") and j and j.get("ci"):
+        if code == "PASS":
+            return tr("미래 검증 %s: 넘음, 처음 %d건의 95%% 구간 아래쪽 %+.3f 가 0 보다 큽니다",
+                      "Forward test %s: passed; the 95%% CI of the first %d trades starts at %+.3f, above 0") % (
+                name, j["trades"], j["ci"][0])
+        return tr("미래 검증 %s: 넘지 못함, 처음 %d건의 95%% 구간 아래쪽이 %+.3f 입니다",
+                  "Forward test %s: did not pass; the 95%% CI of the first %d trades starts at %+.3f") % (
+            name, j["trades"], j["ci"][0])
+    if n:
+        return tr("미래 검증 %s: 판정까지 %d건 남음 (지금 %d건 / %d건)",
+                  "Forward test %s: %d more trades before the verdict (%d of %d so far)") % (
+            name, max(judge - n, 0), n, judge)
+    return tr("미래 검증 %s: 잠근 뒤 거래가 아직 없습니다", "Forward test %s: no trades since the lock yet") % name
+
+
+def forward_section(name, res, lock):
+    """잠근 규칙 하나 (lab.py forward lock / update 가 쓴 파일)."""
+    doc = res or lock or {}
+    variants = {lock["rule"]: lock["variant"]} if lock and lock.get("rule") and lock.get("variant") else None
+    rule = rule_name(doc.get("rule"), variants)
+    syms = doc.get("symbols") or []
+    if res is None:
+        out = ["<section><h2>%s</h2>" % esc(tr("미래 검증 %s: 아직 update 전입니다", "Forward test %s: not updated yet") % name)]
+        out.append("<p class='sub'>%s</p>" % esc(tr(
+            "규칙 %s · 종목 %d개 · %s 에 잠금, 첫 대상 거래일 %s. 장 마감 뒤에 python trader-kr-lab/lab.py forward update "
+            "--name %s 를 돌리세요.", "Rule %s · %d stocks · locked %s, first session %s. After the close, run "
+            "python trader-kr-lab/lab.py forward update --name %s.")
+            % (rule, len(syms), doc.get("locked_at"), doc.get("first_session"), name)))
+        out.append("</section>")
+        return "".join(out)
+    st = res.get("stats") or {}
+    judge = res.get("judge_trades") or 0
+    n = st.get("trades") or 0
+    out = ["<section><h2>%s</h2>" % esc(forward_title(name, res))]
+    dates = res.get("dates") or []
+    out.append("<p class='sub'>%s</p>" % esc(tr(
+        "규칙 %s · 종목 %d개 (%s) · %s 에 잠금, %s 뒤 거래일만 · 거래일 %s · %s 에 다시 잼.",
+        "Rule %s · %d stocks (%s) · locked %s, only sessions after %s · sessions %s · updated %s.")
+        % (rule, len(syms), ", ".join(syms), res.get("locked_at"), res.get("after"),
+           tr("%s ~ %s", "%s to %s") % tuple(dates) if len(dates) == 2 else tr("아직 없음", "none yet"),
+           res.get("updated_at"))))
+    out.append("<p class='note'>%s</p>" % esc(forward_cost_line(res.get("cost"))))
+    if lock is not None and lock.get("hash") != res.get("hash"):
+        out.append(skipped(tr("잠근 파일과 결과 파일의 지문이 다릅니다. python trader-kr-lab/lab.py forward update --name %s 를 "
+                              "다시 돌리세요 (잠근 파일을 고쳤다면 update 가 멈춥니다).",
+                              "The lock file and the result file carry different fingerprints. Run python "
+                              "trader-kr-lab/lab.py forward update --name %s again (it stops if the lock was edited).")
+                           % name))
+    sessions = res.get("sessions") or {}
+    items = [(tr("거래", "Trades"), tr("%d건", "%d") % n, tr("판정에 필요한 %d건 중", "of the %d the verdict needs") % judge),
+             (tr("비용 뺀 평균 R", "Avg R after costs"), "%+.3f" % st["avg_R_net"] if st.get("avg_R_net") is not None else "-",
+              (tr("95%% 구간 %+.3f ~ %+.3f", "95%% CI %+.3f to %+.3f") % tuple(st["ci"])) if st.get("ci")
+              else tr("구간은 2건부터", "CI needs 2 trades")),
+             (tr("승률", "Win rate"), pct(st["win_rate"]) if st.get("win_rate") is not None else "-",
+              tr("비용 뺀 R 이 0 보다 큰 거래", "trades above 0R after costs")),
+             (tr("거래일", "Sessions"), tr("%d일", "%d") % max(sessions.values()) if sessions else "-",
+              tr("종목별로 센 가장 긴 것", "longest count across stocks"))]
+    out.append("<div class='tiles'>%s</div>" % "".join(
+        "<div class='tile'><div class='tl'>%s</div><div class='tv'>%s</div><div class='ts'>%s</div></div>"
+        % (esc(a), esc(b), esc(c)) for a, b, c in items))
+    fsvg = forward_svg(res)
+    if fsvg:
+        out.append("<h3>%s</h3>" % esc(tr("잠근 뒤 거래마다 더한 비용 뺀 R", "Cumulative R after costs since the lock")))
+        out.append("<p class='sub'>%s</p>" % esc(tr(
+            "가로축은 잠근 뒤 거래 순서(날짜순), 세로축은 그때까지 더한 R 입니다. 회색 칸은 판정까지 남은 거래입니다. "
+            "점에 마우스를 올리면 그 거래가 나옵니다.",
+            "Across: trades since the lock, in date order. Up: R added up so far. The grey area is the trades left "
+            "before the verdict. Hover a dot to see the trade.")))
+        out.append("<div class='chart'>%s</div>" % fsvg)
+    csvg = forward_ci_svg(st)
+    if csvg:
+        out.append("<h3>%s</h3>" % esc(tr(
+            "판정 기준: 처음 %d건의 비용 뺀 평균 R, 그 95%% 구간 아래쪽이 0 보다 커야 넘음",
+            "The verdict rule: over the first %d trades, the lower end of the 95%% CI of average R after costs must "
+            "be above 0") % judge))
+        out.append("<p class='sub'>%s</p>" % esc(tr(
+            "판정은 그 건수가 쌓였을 때 한 번만 합니다 (좋을 때 멈추는 착시를 막으려고). 지금까지의 구간은 참고용입니다.",
+            "The verdict is taken once, when that many trades are in (so a lucky stretch cannot end the test early). "
+            "The CI so far is for reference.")))
+        out.append("<div class='chart'>%s</div>" % csvg)
+    if res.get("verdict_text"):
+        out.append(quote(as_printed(("미래 검증 판정", "Forward-test verdict")), res["verdict_text"]))
+    trades = res.get("trades") or []
+    if trades:
+        out.append(details(tr("잠근 뒤 거래 %d건을 표로 보기", "See the %d trades since the lock as a table") % len(trades), table(
+            [tr("날짜", "Date"), tr("종목", "Stock"), tr("신호 봉", "Signal bar"), tr("진입", "Entry"), tr("청산", "Exit"),
+             tr("결과", "Outcome"), tr("R (비용 뺀)", "R after costs")],
+            [(x.get("date"), x.get("symbol"), bar_end(x.get("slot") or 0), px(x.get("entry")), px(x.get("exit")),
+              outcome_fwd(x.get("outcome")), "%+.2f" % x["R_net"] if x.get("R_net") is not None else "-")
+             for x in trades], "num")))
+    out.append("<p class='note'>%s</p>" % esc(tr(FORWARD_NOTE, FORWARD_NOTE_EN)))
+    out.append("</section>")
+    return "".join(out)
+
+
+def forward_files(dirname):
+    """[(이름, 결과 또는 None, 잠근 파일)]: 잠근 파일(<이름>.lock.json) 기준, 이름순."""
+    if not dirname or not os.path.isdir(dirname):
+        return []
+    names = sorted(f[:-len(".lock.json")] for f in os.listdir(dirname) if f.endswith(".lock.json"))
+    return [(nm, read_json(os.path.join(dirname, nm + ".json")), read_json(os.path.join(dirname, nm + ".lock.json")))
+            for nm in names]
 
 
 # ---------------------------------------------------------------- 후보 하나
@@ -1148,71 +1531,97 @@ def load_candidate_files(d):
 
 # ---------------------------------------------------------------- 쪽
 
+def dark_svg_css():
+    """어두운 화면에서 그림 속 색 속성을 바꾸는 규칙 (속성 선택자. CSS 가 SVG 속성보다 앞선다)."""
+    rules = []
+    for light, dark in DARK.items():
+        rules.append("svg [fill='%s'] { fill: %s; } svg [stroke='%s'] { stroke: %s; }" % (light, dark, light, dark))
+    for light, dark in DARK_TEXT.items():
+        rules.append("svg text[fill='%s'] { fill: %s; }" % (light, dark))
+    rules.append("svg text.on-acc { fill: #0E2419; } svg text.on-grey { fill: #FFFFFF; }")   # 막대 위 글자
+    return "\n  ".join(rules)
+
+
 CSS = """
-:root { color-scheme: light; }
+:root { color-scheme: light dark; --bg: #fff; --ink: %(INK)s; --ink2: %(INK2)s; --ink3: %(INK3)s; --mark3: %(INK3)s;
+        --line: %(LINE)s; --grid: %(GRID)s; --acc: %(ACC)s; --acc-bg: %(ACC_BG)s; --soft: #F5F5F5;
+        --area: rgba(31,107,74,0.12); --area2: rgba(31,107,74,0.28); --shadow: rgba(0,0,0,0.08); }
+@media screen and (prefers-color-scheme: dark) {
+  :root { --bg: %(BG_D)s; --ink: %(INK_D)s; --ink2: %(INK2_D)s; --ink3: %(INK3_T)s; --mark3: %(INK3_D)s; --line: %(LINE_D)s;
+          --grid: %(GRID_D)s; --acc: %(ACC_D)s; --acc-bg: #1B2E24; --soft: #222222;
+          --area: rgba(63,181,127,0.16); --area2: rgba(63,181,127,0.34); --shadow: rgba(0,0,0,0.5); }
+  %(SVG_DARK)s
+}
 * { box-sizing: border-box; }
-body { margin: 0; background: #fff; color: %(INK)s; font-family: %(FONT)s; font-size: 15px; line-height: 1.6;
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: %(FONT)s; font-size: 15px; line-height: 1.6;
        word-break: keep-all; overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; }
-.top { height: 6px; background: %(ACC)s; }
+.top { height: 6px; background: var(--acc); }
 main { max-width: 880px; margin: 0 auto; padding: 20px 24px 48px; }
-.head { font-size: 13px; color: %(INK3)s; padding-bottom: 10px; border-bottom: 1px solid %(LINE)s; }
+.head { font-size: 13px; color: var(--ink3); padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 h1 { font-size: 26px; line-height: 1.35; margin: 26px 0 6px; letter-spacing: -0.01em; }
-h2 { font-size: 20px; line-height: 1.4; margin: 34px 0 6px; padding-top: 18px; border-top: 1px solid %(LINE)s; }
+h2 { font-size: 20px; line-height: 1.4; margin: 34px 0 6px; padding-top: 18px; border-top: 1px solid var(--line); }
 h3 { font-size: 17px; line-height: 1.45; margin: 30px 0 6px; }
-.lead { font-size: 15px; color: %(INK2)s; margin: 0 0 14px; }
-.sub { color: %(INK2)s; margin: 0 0 12px; }
-.note { font-size: 13px; color: %(INK3)s; margin: 8px 0; }
-.skip { font-size: 13px; color: %(INK2)s; background: #F5F5F5; border-radius: 4px; padding: 8px 12px; }
+.lead { font-size: 15px; color: var(--ink2); margin: 0 0 14px; }
+.sub { color: var(--ink2); margin: 0 0 12px; }
+.note { font-size: 13px; color: var(--ink3); margin: 8px 0; }
+.skip { font-size: 13px; color: var(--ink2); background: var(--soft); border-radius: 4px; padding: 8px 12px; }
 .label { font-size: 13px; font-weight: 700; margin: 16px 0 6px; }
-.cap { font-size: 12px; color: %(INK3)s; margin: 16px 0 6px; }
-.box { border-left: 4px solid %(ACC)s; background: %(ACC_BG)s; border-radius: 4px; padding: 12px 16px; }
+.cap { font-size: 12px; color: var(--ink3); margin: 16px 0 6px; }
+.box { border-left: 4px solid var(--acc); background: var(--acc-bg); border-radius: 4px; padding: 12px 16px; }
 .mono { font-family: 'Cascadia Mono', Consolas, 'D2Coding', monospace; font-size: 13px; white-space: pre-wrap;
         word-break: keep-all; }
 .tiles { display: flex; flex-wrap: wrap; gap: 12px; margin: 10px 0 6px; }
-.tile { flex: 1 1 160px; border: 1px solid %(LINE)s; border-radius: 4px; padding: 10px 14px; }
-.tl { font-size: 12px; color: %(INK3)s; }
+.tile { flex: 1 1 160px; border: 1px solid var(--line); border-radius: 4px; padding: 10px 14px; }
+.tl { font-size: 12px; color: var(--ink3); }
 .tv { font-size: 20px; font-weight: 700; }
-.ts { font-size: 12px; color: %(INK3)s; }
+.ts { font-size: 12px; color: var(--ink3); }
 .chart { position: relative; margin: 8px 0; overflow-x: auto; }
 .chart svg { display: block; width: 100%%; min-width: 600px; height: auto; font-family: %(FONT)s; overflow: visible; }
 .tw { overflow-x: auto; }
-.chart svg:focus { outline: 2px solid %(ACC)s; outline-offset: 4px; }
-.tip { position: absolute; top: 0; pointer-events: none; background: #fff; border: 1px solid %(LINE)s; border-radius: 4px;
-       padding: 6px 10px; font-size: 12px; line-height: 1.5; box-shadow: 0 2px 6px rgba(0,0,0,0.08); white-space: nowrap; }
+.chart svg:focus { outline: 2px solid var(--acc); outline-offset: 4px; }
+.chart svg:focus:not(:focus-visible) { outline: none; }
+svg .hl { fill: none; stroke: var(--ink); stroke-width: 1.5; pointer-events: none; }
+.tip { position: absolute; top: 0; pointer-events: none; background: var(--bg); color: var(--ink); border: 1px solid var(--line);
+       border-radius: 4px; padding: 6px 10px; font-size: 12px; line-height: 1.5; box-shadow: 0 2px 6px var(--shadow);
+       white-space: nowrap; z-index: 1; }
 .tip b { font-size: 13px; }
-.legend { font-size: 12px; color: %(INK2)s; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 6px 0 0; }
+.legend { font-size: 12px; color: var(--ink2); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 6px 0 0; }
 .k { display: inline-block; width: 22px; height: 10px; margin-right: 6px; vertical-align: middle; }
-.k.area { background: rgba(31,107,74,0.12); }
-.k.area2 { background: rgba(31,107,74,0.28); }
-.k.line { height: 2px; background: %(ACC)s; }
-.k.dash { height: 0; border-top: 2px dashed %(INK)s; }
-.k.line.grey { background: %(INK3)s; }
-.k.bar { height: 10px; border-radius: 2px; background: %(ACC)s; }
-.k.bar.light { background: %(LINE)s; }
+.k.area { background: var(--area); }
+.k.area2 { background: var(--area2); }
+.k.line { height: 2px; background: var(--acc); }
+.k.dash { height: 0; border-top: 2px dashed var(--ink); }
+.k.line.grey { background: var(--mark3); }
+.k.bar { height: 10px; border-radius: 2px; background: var(--acc); }
+.k.bar.light { background: var(--line); }
+.k.bar.grey { background: var(--mark3); }
+.k.bar.hollow { background: transparent; border: 1.5px solid var(--mark3); }
 .badge { display: inline-block; font-weight: 700; border-radius: 4px; padding: 2px 10px; }
-.badge.pass { background: %(ACC_BG)s; color: %(ACC)s; }
-.badge.block { background: #F0F0F0; color: %(INK)s; }
+.badge.pass { background: var(--acc-bg); color: var(--acc); }
+.badge.block { background: var(--soft); color: var(--ink); }
 ul { margin: 4px 0 10px; padding-left: 20px; }
 li { margin: 2px 0; }
 details { margin: 8px 0; font-size: 13px; }
-summary { cursor: pointer; color: %(INK2)s; }
+summary { cursor: pointer; color: var(--ink2); }
 table { border-collapse: collapse; margin: 8px 0; font-size: 12px; width: 100%%; }
-th { text-align: left; color: %(ACC)s; background: %(ACC_BG)s; font-weight: 700; padding: 5px 8px; }
-td { border-top: 1px solid %(GRID)s; padding: 4px 8px; vertical-align: top; }
+th { text-align: left; color: var(--acc); background: var(--acc-bg); font-weight: 700; padding: 5px 8px; }
+td { border-top: 1px solid var(--grid); padding: 4px 8px; vertical-align: top; }
 th, td { white-space: nowrap; }
 table.num td { font-variant-numeric: tabular-nums; }
-a { color: %(ACC)s; }
+a { color: var(--acc); }
 .nav { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; margin: 10px 0 0; }
-.nav a { text-decoration: none; border-bottom: 1px solid %(LINE)s; }
-.nav a:hover { border-bottom-color: %(ACC)s; }
-.nav .here { font-weight: 700; color: %(INK)s; }
+.nav a { text-decoration: none; border-bottom: 1px solid var(--line); }
+.nav a:hover { border-bottom-color: var(--acc); }
+.nav .here { font-weight: 700; color: var(--ink); }
 .intro { margin: 16px 0 0; font-size: 14px; }
-.foot { margin-top: 40px; padding-top: 12px; border-top: 1px solid %(LINE)s; font-size: 12px; color: %(INK3)s; }
+.foot { margin-top: 40px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink3); }
 .foot p { margin: 4px 0; }
 @media print { .top { -webkit-print-color-adjust: exact; print-color-adjust: exact; } details { display: none; } }
-""" % dict(INK=INK, INK2=INK2, INK3=INK3, LINE=LINE, GRID=GRID, ACC=ACC, ACC_BG=ACC_BG, FONT=FONT)
+""" % dict(INK=INK, INK2=INK2, INK3=INK3, LINE=LINE, GRID=GRID, ACC=ACC, ACC_BG=ACC_BG, FONT=FONT,
+           BG_D=SURFACE_DARK, INK_D=DARK[INK], INK2_D=DARK[INK2], INK3_T=DARK_TEXT[INK3], INK3_D=DARK[INK3],
+           LINE_D=DARK[LINE], GRID_D=DARK[GRID], ACC_D=DARK[ACC], SVG_DARK=dark_svg_css())
 
-# 재생 그림의 십자선과 숫자 상자. 글은 textContent 로만 넣는다.
+# 재생 그림의 십자선과 숫자 상자, 다른 그림의 점·막대 숫자 상자. 글은 textContent 로만 넣는다.
 JS = """
 (function () {
   function fmt(v) { return Math.round(v).toLocaleString('ko-KR'); }
@@ -1253,6 +1662,84 @@ JS = """
     svg.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowRight') { show(idx + 1); e.preventDefault(); }
       if (e.key === 'ArrowLeft') { show(idx - 1); e.preventDefault(); }
+    });
+  });
+  // 점·막대의 숫자 상자. <title> 을 data-tip 으로 옮기고 (스크립트가 없으면 브라우저 기본 상자가 남는다),
+  // 마우스가 가까운 표시에 오면 상자를 띄운다. 그림을 골라(Tab) 화살표 키로 하나씩 옮겨 다닌다.
+  document.querySelectorAll('.chart svg').forEach(function (svg) {
+    if (svg.hasAttribute('data-fan')) return;
+    var marks = [];
+    Array.prototype.forEach.call(svg.querySelectorAll('title'), function (ti) {
+      var m = ti.parentNode;
+      if (m === svg) return;
+      m.setAttribute('data-tip', ti.textContent);
+      m.removeChild(ti);
+      marks.push(m);
+    });
+    if (!marks.length) return;
+    var wrap = svg.parentNode, tip = wrap.querySelector('.tip');
+    if (!tip) { tip = document.createElement('div'); tip.className = 'tip'; tip.hidden = true; wrap.appendChild(tip); }
+    var hl = document.createElementNS(svg.namespaceURI, 'rect');
+    hl.setAttribute('class', 'hl'); hl.setAttribute('rx', '4'); hl.setAttribute('visibility', 'hidden');
+    svg.appendChild(hl);
+    svg.setAttribute('tabindex', '0');
+    var boxes = null, order = null, pos = -1;
+    function measure() {
+      if (boxes) return;
+      boxes = marks.map(function (m) { return m.getBBox(); });
+      order = marks.map(function (m, i) { return i; }).sort(function (a, b) {
+        return (boxes[a].x + boxes[a].width / 2) - (boxes[b].x + boxes[b].width / 2) || boxes[a].y - boxes[b].y;
+      });
+    }
+    function show(k) {
+      measure();
+      var b = boxes[k], pad = 3;
+      hl.setAttribute('x', b.x - pad); hl.setAttribute('y', b.y - pad);
+      hl.setAttribute('width', b.width + 2 * pad); hl.setAttribute('height', b.height + 2 * pad);
+      hl.setAttribute('visibility', 'visible');
+      tip.textContent = marks[k].getAttribute('data-tip');
+      tip.hidden = false;
+      var r = svg.getBoundingClientRect(), vb = svg.viewBox.baseVal;
+      var sx = r.width / vb.width, sy = r.height / vb.height;
+      var left = (b.x + b.width) * sx + 10;
+      if (left + tip.offsetWidth > r.width) left = b.x * sx - tip.offsetWidth - 10;
+      var top = b.y * sy - tip.offsetHeight - 8;
+      if (top < 0) top = (b.y + b.height) * sy + 8;
+      tip.style.left = Math.max(0, left) + 'px';
+      tip.style.top = top + 'px';
+    }
+    function hide() { hl.setAttribute('visibility', 'hidden'); tip.hidden = true; }
+    function nearest(e) {
+      measure();
+      var p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY;
+      var q = p.matrixTransform(svg.getScreenCTM().inverse()), best = -1, bd = 14;
+      boxes.forEach(function (b, i) {
+        var dx = Math.max(b.x - q.x, 0, q.x - b.x - b.width), dy = Math.max(b.y - q.y, 0, q.y - b.y - b.height);
+        var d = Math.sqrt(dx * dx + dy * dy);
+        if (d <= bd) { bd = d; best = i; }
+      });
+      return best;
+    }
+    function point(e) {
+      var k = nearest(e);
+      if (k < 0) { hide(); return; }
+      pos = order.indexOf(k);
+      show(k);
+    }
+    svg.addEventListener('pointermove', point);
+    svg.addEventListener('pointerdown', point);
+    svg.addEventListener('pointerleave', hide);
+    svg.addEventListener('focus', function () { measure(); if (pos < 0) pos = 0; show(order[pos]); });
+    svg.addEventListener('blur', hide);
+    svg.addEventListener('keydown', function (e) {
+      var step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[e.key];
+      if (e.key === 'Escape') { hide(); return; }
+      if (e.key === 'Home') pos = 0;
+      else if (e.key === 'End') pos = order.length - 1;
+      else if (step) pos = Math.max(0, Math.min(order.length - 1, pos + step));
+      else return;
+      show(order[pos]);
+      e.preventDefault();
     });
   });
 })();
@@ -1394,6 +1881,46 @@ def journal_page(journal="trader-kr/journal.jsonl", config="trader-kr/config.jso
     return page(tr("거래 일지", "Journal"), head_line, body + trend, [journal], tr(NOTE_OWN, NOTE_OWN_EN))
 
 
+def lab_page(lab="trader-kr/lab.json", forward_dir=os.path.join("trader-kr", "forward")):
+    """본인 실험실 한 쪽: 잠근 규칙(미래 검증)마다 그림, 그리고 lab.py run --write 의 결과."""
+    lb = read_json(lab)
+    fw = forward_files(forward_dir)
+    if lb is None and not fw:
+        raise ReportError("%s 도, %s 의 잠근 규칙도 없습니다. lab.py run --write 나 lab.py forward lock 을 먼저 돌리세요"
+                          % (lab, forward_dir))
+    body = []
+    if fw:
+        codes = [(r or {}).get("verdict") for _, r, _ in fw]
+        n_pass, n_fail = codes.count("PASS"), codes.count("FAIL")
+        body.append("<h1>%s</h1>" % esc(tr("잠근 규칙 %d개: 넘음 %d, 넘지 못함 %d, 아직 %d",
+                                          "%s: %d passed, %d did not pass, %d waiting")
+                                       % (((len(fw),) if _LANG[0] != "en" else (plural(len(fw), "locked rule"),))
+                                          + (n_pass, n_fail, len(fw) - n_pass - n_fail))))
+        body.append("<p class='lead'>%s</p>" % esc(tr(
+            "미래 검증은 잠근 날 뒤의 거래일에만 같은 규칙을 적용합니다. 판정은 잠글 때 정한 건수가 쌓이면 한 번만 합니다.",
+            "A forward test applies the same rule only to sessions after the lock date. The verdict is taken once, "
+            "when the number of trades fixed at the lock is reached.")))
+        for nm, res, lock in fw:
+            body.append(forward_section(nm, res, lock))
+    if lb is not None:
+        body.append(lab_section(lb, "h2" if fw else "h1"))
+    else:
+        body.append(skipped(tr("%s 가 없어 실험실 결과는 뺐습니다 (python trader-kr-lab/lab.py run ... --write).",
+                               "%s is missing, so the lab results are left out (python trader-kr-lab/lab.py run ... "
+                               "--write).") % lab))
+    if not fw:
+        body.append(skipped(tr("잠근 규칙이 없습니다. lab.py forward lock 으로 규칙을 잠그면 이 쪽에 미래 검증 그림이 생깁니다.",
+                               "No locked rules. Lock one with lab.py forward lock and forward-test charts appear here.")))
+    stamps = [(r or {}).get("updated_at") for _, r, _ in fw] + [(lb or {}).get("dates", [None, None])[-1]]
+    stamp = max([x for x in stamps if x] or ["-"])
+    head_line = "day-trader-skill-kr | %s | %s" % (tr("실험실·미래 검증", "lab and forward tests"), stamp)
+    sources = ([lab] if lb is not None else []) + [os.path.join(forward_dir, nm + ext).replace(os.sep, "/")
+                                                   for nm, res, _ in fw for ext in ((".lock.json", ".json") if res
+                                                                                    else (".lock.json",))]
+    return page(tr("실험실·미래 검증", "Lab and forward tests"), head_line, "".join(body), sources,
+                tr(NOTE_TOSS, NOTE_TOSS_EN))
+
+
 def demo_page(folder, nav=None, intro=None):
     """demo.py 가 만든 폴더의 8단계 결과 한 쪽."""
     k = lambda *p: os.path.join(folder, "trader-kr", *p)   # noqa: E731
@@ -1476,7 +2003,12 @@ def main(argv=None):
     jn.add_argument("--since", help="이 날짜(YYYY-MM-DD)부터")
     jn.add_argument("--out", default="trader-kr/journal.html")
     jn.add_argument("--open", action="store_true")
-    for p in (td, fl, jn):
+    lb = sub.add_parser("lab", help="실험실 결과와 잠근 규칙(미래 검증)을 그림으로 (trader-kr/lab.html)")
+    lb.add_argument("--lab", default="trader-kr/lab.json", help="lab.py run --write 가 쓴 파일")
+    lb.add_argument("--forward-dir", default=os.path.join("trader-kr", "forward"), help="lab.py forward 의 잠금·결과 폴더")
+    lb.add_argument("--out", default="trader-kr/lab.html")
+    lb.add_argument("--open", action="store_true")
+    for p in (td, fl, jn, lb):
         p.add_argument("--en", action="store_true", help="영어로 (파일에서 옮긴 판정 문장은 한국어 그대로)")
     st = sub.add_parser("site", help="데모 폴더로 공개용 쪽 넷 (합성 자료만, 한국어와 영어)")
     st.add_argument("--demo", default="trader-kr-demo", help="demo.py 가 만든 폴더")
@@ -1492,6 +2024,9 @@ def main(argv=None):
         with lang("en" if getattr(a, "en", False) else "ko"):
             if a.cmd == "journal":
                 text = journal_page(a.journal, a.config, a.since)
+                out, want_open = a.out, a.open
+            elif a.cmd == "lab":
+                text = lab_page(a.lab, a.forward_dir)
                 out, want_open = a.out, a.open
             elif a.cmd == "files":
                 text = files_page(a.plan, a.orders, a.risk, a.timemachine, a.journal, a.lab, a.config, a.title,

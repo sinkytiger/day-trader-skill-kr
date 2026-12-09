@@ -13,6 +13,7 @@ from _load import ROOT, load
 from krcommon import demo, htmlreport, krx
 
 journal = load("trader-kr-journal", "journal")
+labmod = load("trader-kr-lab", "lab")
 
 
 def read(path):
@@ -106,6 +107,85 @@ class FromDemo(unittest.TestCase):
                 self.assertIn("평균 %+.2f" % (sum(vs) / len(vs)), self.page)
         top = max(r["avg_R_net"] for r in lab["table"] if r["trades"])
         self.assertEqual(top < 0, "0 위로 올라가지 않았습니다" in self.page)
+
+    def test_history_chart_comes_from_the_time_machine(self):
+        h = read(self.k("timemachine.json"))["history"]
+        self.assertGreaterEqual(len(h["trades"]), htmlreport.MIN_TREND)
+        title = "같은 규칙을 지난 %s 거래일에: %d건, 비용 뺀 평균 %+.3fR" % (h["sessions"], len(h["trades"]), h["avg_R_net"])
+        self.assertIn(htmlreport.esc(title), self.page)
+        outcome = {"target": "목표", "stop": "손절", "close": "시간 청산"}
+        for x in h["trades"]:                       # 막대 하나가 거래 하나, 숫자 상자에 파일의 R 그대로
+            self.assertIn(htmlreport.esc("%s %s %s: %+.2fR" % (x["date"], x["time"], outcome[x["outcome"]], x["R_net"])),
+                          self.page)
+        lo, hi = h["target_share_ci"]
+        be = h["break_even_share"]
+        self.assertIn("본전 %s (비용 전)" % htmlreport.pct(be), self.page)
+        if lo <= be <= hi:
+            self.assertIn("본전과 구별되지 않습니다", self.page)
+
+    def forward_dir(self):
+        """데모의 합성 1분봉으로 규칙 둘을 잠그고 update: 하나는 판정 건수까지, 하나는 아직 (판정 200건)."""
+        d = os.path.join(self.tmp, "forward")
+        if os.path.isdir(d):
+            return d
+        cost = labmod.cost_of(krx.read_config(self.k("config.json")), 1)
+        for nm, rule, syms, when, judge in (("low15", "ORB15 저가손절 1.5R", ["SYN001", "SYN002", "SYN003"],
+                                             "2026-09-01 16:00", 30),
+                                            ("syn", "ORB15 저가손절 1R 거래량1.5x", ["SYN001", "SYN002"],
+                                             "2026-09-15 16:00", 200)):
+            doc, _ = labmod.forward_lock(rule, syms, cost, krx.parse_now(when), nm, d, judge)
+            labmod.forward_update(doc, krx.parse_now("2026-10-29 08:00"), d, offline=os.path.join(self.dir, "bars"))
+        return d
+
+    def test_lab_page_draws_the_forward_tests(self):
+        d = self.forward_dir()
+        page = htmlreport.lab_page(self.k("lab.json"), d)
+        low, syn = read(os.path.join(d, "low15.json")), read(os.path.join(d, "syn.json"))
+        self.assertGreaterEqual(low["stats"]["trades"], 30)
+        self.assertIn(low["verdict"], ("PASS", "FAIL"))
+        self.assertEqual(syn["verdict"], "WAIT")
+        for nm, res in (("low15", low), ("syn", syn)):
+            self.assertIn(htmlreport.esc(htmlreport.forward_title(nm, res)), page)
+            self.assertIn(htmlreport.esc(res["verdict_text"]), page)        # 판정 문장은 파일 그대로
+        self.assertIn("판정까지 %d건 남음" % (200 - syn["stats"]["trades"]), page)
+        self.assertIn("판정에 쓴 처음 30건", page)
+        # 점 하나가 거래 하나 (누적 R 그림)
+        self.assertEqual(page.count("r='2.5' fill='%s'" % htmlreport.ACC), low["stats"]["trades"] + syn["stats"]["trades"])
+        lab = read(self.k("lab.json"))
+        self.assertIn("<h2>%s</h2>" % htmlreport.esc("실험실: 고른 규칙의 시험 기간 평균 %+.3fR (비용 뺀)" % lab["oos"]["avg_R_net"]),
+                      page)
+        self.assertIn("<h1>잠근 규칙 2개: 넘음 %d, 넘지 못함 %d, 아직 1</h1>" % (
+            low["verdict"] == "PASS", low["verdict"] == "FAIL"), page)
+        self.assertIn(htmlreport.esc(htmlreport.NOTE_TOSS), page)       # 본인 쪽: 공유 말라는 문구
+        self.assertNotIn(htmlreport.NOTE_SYNTH, page)
+        en = htmlreport.english(htmlreport.lab_page, self.k("lab.json"), d)
+        self.assertEqual(korean_left(en, [low["verdict_text"], syn["verdict_text"], lab["verdict"]]), [])
+        self.assertIn("ORB15 low-stop 1.5R", en)
+
+    def test_lab_command_needs_a_lab_file_or_a_lock(self):
+        out = os.path.join(self.tmp, "lab.html")
+        none = os.path.join(self.tmp, "nothing")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(htmlreport.main(["lab", "--lab", os.path.join(none, "lab.json"), "--forward-dir", none,
+                                              "--out", out]), 1)
+            self.assertEqual(htmlreport.main(["lab", "--lab", os.path.join(none, "lab.json"), "--forward-dir",
+                                              self.forward_dir(), "--out", out, "--en"]), 0)
+        with open(out, encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertIn("so the lab results are left out", page)
+        self.assertIn("<html lang='en'>", page)
+
+    def test_every_chart_color_has_a_dark_twin(self):
+        pages = [self.page, htmlreport.lab_page(self.k("lab.json"), self.forward_dir())]
+        used = set()
+        for page in pages:
+            used |= set(re.findall(r"(?:fill|stroke)='(#[0-9A-Fa-f]{3,6})'", page))
+        self.assertIn(htmlreport.ACC, used)
+        self.assertEqual(sorted(used - set(htmlreport.DARK)), [])       # 어두운 화면에서 빠지는 색이 없다
+        for light, dark in htmlreport.DARK.items():
+            self.assertIn("svg [fill='%s'] { fill: %s; }" % (light, dark), self.page)
+        self.assertIn("prefers-color-scheme: dark", self.page)
+        self.assertIn("data-tip", self.page)                            # 점·막대 숫자 상자 스크립트
 
     def test_example_journal_is_synthetic_and_kept_apart(self):
         rows = htmlreport.read_jsonl(self.k("journal-example.jsonl"))
@@ -359,6 +439,17 @@ class Pieces(unittest.TestCase):
             self.assertEqual(htmlreport.main(["journal", "--journal", os.path.join(self.tmp, "no.jsonl"),
                                               "--out", out]), 1)
             self.assertEqual(htmlreport.main(["journal", "--journal", p, "--since", "2027-01-01", "--out", out]), 1)
+
+    def test_forward_section_flags_a_changed_lock(self):
+        res = {"rule": "ORB15 저가손절 1R", "symbols": ["005930"], "trades": [], "judge_trades": 200, "hash": "aaa",
+               "stats": {"trades": 0, "ci": None, "judged": None}, "verdict": "WAIT", "verdict_text": "아직",
+               "dates": None, "sessions": {"005930": 0}, "cost": {}}
+        sec = htmlreport.forward_section("x", res, dict(res, hash="bbb"))
+        self.assertIn("지문이 다릅니다", sec)
+        self.assertIn("미래 검증 x: 잠근 뒤 거래가 아직 없습니다", sec)
+        self.assertNotIn("지문이 다릅니다", htmlreport.forward_section("x", res, dict(res)))
+        self.assertIn("아직 update 전입니다", htmlreport.forward_section("x", None, dict(res, locked_at="2026-12-01 16:00",
+                                                                                     first_session="2026-12-02")))
 
     def test_axis_ticks_are_round(self):
         self.assertEqual(htmlreport.ticks(-0.97, 0.08), [-0.75, -0.5, -0.25, 0.0])

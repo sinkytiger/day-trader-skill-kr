@@ -28,6 +28,7 @@ python "${CLAUDE_SKILL_DIR}/lab.py" run --top 10 --stop-pct 5                # �
 python "${CLAUDE_SKILL_DIR}/lab.py" run --symbols 005930 --json
 python "${CLAUDE_SKILL_DIR}/lab.py" forward lock --rule "ORB30 저가손절 2R 거래량1.5x" --symbols 005930,000660 --name orb30
 python "${CLAUDE_SKILL_DIR}/lab.py" forward update --name orb30                 # 장 마감 뒤, 매주
+python "${CLAUDE_SKILL_DIR}/../krcommon/htmlreport.py" lab                       # 위 결과를 그림으로 (trader-kr/lab.html)
 ```
 
 ## 읽고 쓰는 것
@@ -40,6 +41,7 @@ python "${CLAUDE_SKILL_DIR}/lab.py" forward update --name orb30                 
 | `trader-kr/lab.json` | `--write` 때: 규칙별 표, 폴드별 선택, 시험 기간 성적, 비용 |
 | `trader-kr/forward/<이름>.lock.json` | `forward lock`: 잠근 규칙, 종목, 비용, 잠근 날, 판정 건수, 체결 계산 지문. 고치지 않는다 |
 | `trader-kr/forward/<이름>.json` | `forward update`: 종목별 거래일 수, 거래, 성적, 판정 |
+| `trader-kr/lab.html` | `htmlreport.py lab`: `lab.json` 과 잠근 규칙마다 그림 (잠근 뒤 누적 R, 판정까지 남은 건수, 95% 구간). 본인 자료라 공유하지 않는다 |
 
 ## 규칙과 체결 가정
 
@@ -89,6 +91,8 @@ update 결과를 말할 때는 판정 줄을 그대로 말하고, "아직" 이�
 2. `lab.py run` 을 돌리고 판정 줄을 그대로 말한다. 시험 기간 구간이 0을 포함하면 "남는다고 말할 근거가 없다" 고 말한다.
 3. 전 기간 표의 상위 규칙을 "이게 돈 되는 규칙" 이라고 말하지 않는다. 고르기 전 성적이라 착시가 들어 있다.
 4. 시험 기간에도 남는 규칙이 나와도, 한 번의 실험이라 기간과 종목을 바꿔 다시 확인하라고 말한다.
+5. 그림으로 보고 싶다고 하면 `htmlreport.py lab` 을 돌리고 `trader-kr/lab.html` 을 열라고 한다. 토스증권 시세로 계산한
+   숫자가 들어 있으니 본인만 보고 공유하거나 게시하지 말라고 말한다.
 
 ## 예시 (합성 자료)
 
