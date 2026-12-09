@@ -30,6 +30,9 @@ Or try it in the browser with nothing installed: the button opens a GitHub Codes
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/sinkytiger/day-trader-skill-kr?quickstart=1)
 
+**Or just look at the results.** [sinkytiger.github.io/day-trader-skill-kr](https://sinkytiger.github.io/day-trader-skill-kr/) shows the demo's chart pages
+(synthetic data, labels in Korean). GitHub Actions rebuilds them on every push to main.
+
 **Install in Claude Code.**
 
 ```
@@ -107,7 +110,7 @@ labels are in Korean. Asking Claude "오늘 장 봐 줘" on live data writes `tr
 layout. It contains Toss Securities prices, so keep it to yourself. In a Codespace, open the file and press Show
 Preview at the top right of the editor (the Live Preview extension is installed with the Codespace).
 
-![Top of the demo's chart page: price band of the replays and which side was hit first (synthetic data)](docs/report.ko.png)
+[![Top of the demo's chart page: price band of the replays and which side was hit first (synthetic data)](docs/report.ko.png)](https://sinkytiger.github.io/day-trader-skill-kr/)
 
 ## The seventeen skills
 

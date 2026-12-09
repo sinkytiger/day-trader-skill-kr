@@ -6,11 +6,14 @@
     python krcommon/htmlreport.py files --plan trader-kr/plan.json --orders trader-kr/orders.json \\
         --risk trader-kr/state/risk.json --timemachine trader-kr/timemachine.json \\
         --journal trader-kr/journal.jsonl --lab trader-kr/lab.json --out trader-kr/report.html
+    python krcommon/htmlreport.py site --demo trader-kr-demo --out _site --repo https://github.com/OWNER/REPO
+                                                  # 데모 폴더로 공개용 쪽 두 개 (index.html, today.html)
 
 숫자는 각 스킬이 남긴 JSON 에서만 읽고 새로 판단하지 않는다. 판정 문장도 그 파일의 것을 그대로 옮긴다.
 표준 라이브러리만 쓰고 네트워크를 쓰지 않는다 (외부 글꼴·스크립트·이미지 없음). 그림은 SVG 이고,
 그림마다 같은 숫자를 표로도 볼 수 있다. 파일 하나를 못 읽으면 그 부분만 빼고, 뺐다고 화면에 적는다.
 토스증권 시세로 만든 화면은 본인 매매 참고용이다: 공유하거나 게시하지 않는다 (화면 아래에도 적는다).
+site 는 demo.py 가 만든 합성 자료 폴더만 받는다: 데모 표시 파일이 없거나 파일 하나라도 합성 자료가 아니면 멈춘다.
 """
 
 import argparse
@@ -32,6 +35,10 @@ INK, INK2, INK3, MUTE, LINE, GRID = "#262626", "#595959", "#7F7F7F", "#A6A6A6", 
 W = 760                     # SVG 좌표 폭. 화면에서는 폭 100% 로 늘고 준다
 FONT = "'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif"
 TODAY_OUT = "trader-kr/today/report.html"
+DEMO_MARK = ".trader-kr-demo"   # demo.py 가 자기가 만든 폴더에 남기는 표시 (demo.MARK 와 같다)
+SITE_INTRO = ("키 없는 데모가 GitHub Actions 에서 합성 종목 3개로 만든 화면입니다. 실제 시세가 아닙니다. "
+              "같은 화면을 직접 만들려면 저장소를 받아 python krcommon/demo.py 를 돌리고 "
+              "trader-kr-demo/trader-kr/report.html 을 여세요.")
 
 NOTE_SYNTH = "합성 자료 (키 없는 데모). 실제 시세가 아닙니다."
 NOTE_TOSS = ("토스증권 시세로 계산한 숫자가 들어 있습니다. 본인 매매 참고용이고, 이 화면을 공유하거나 게시하지 마세요 "
@@ -637,6 +644,12 @@ th { text-align: left; color: %(ACC)s; background: %(ACC_BG)s; font-weight: 700;
 td { border-top: 1px solid %(GRID)s; padding: 4px 8px; vertical-align: top; }
 th, td { white-space: nowrap; }
 table.num td { font-variant-numeric: tabular-nums; }
+a { color: %(ACC)s; }
+.nav { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; margin: 10px 0 0; }
+.nav a { text-decoration: none; border-bottom: 1px solid %(LINE)s; }
+.nav a:hover { border-bottom-color: %(ACC)s; }
+.nav .here { font-weight: 700; color: %(INK)s; }
+.intro { margin: 16px 0 0; font-size: 14px; }
 .foot { margin-top: 40px; padding-top: 12px; border-top: 1px solid %(LINE)s; font-size: 12px; color: %(INK3)s; }
 .foot p { margin: 4px 0; }
 @media print { .top { -webkit-print-color-adjust: exact; print-color-adjust: exact; } details { display: none; } }
@@ -689,20 +702,30 @@ JS = """
 """
 
 
-def page(title, head_line, body, sources, data_note):
+def nav_html(nav):
+    """nav: [(이름, 주소)], 주소가 None 이면 지금 보는 쪽."""
+    if not nav:
+        return ""
+    items = ["<a href='%s'>%s</a>" % (esc(href), esc(label)) if href else "<span class='here'>%s</span>" % esc(label)
+             for label, href in nav]
+    return "<nav class='nav'>%s</nav>" % "".join(items)
+
+
+def page(title, head_line, body, sources, data_note, nav=None, intro=None):
     made = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    top = nav_html(nav) + ("<div class='box intro'>%s</div>" % esc(intro) if intro else "")
     foot = ["<p>자료: %s</p>" % esc(", ".join(sources) if sources else "-"), "<p>%s</p>" % esc(data_note),
             "<p>%s</p>" % esc(NOTE_ADVICE), "<p>만든 시각 %s · python krcommon/htmlreport.py</p>" % esc(made)]
     return ("<!DOCTYPE html>\n<html lang='ko'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width, initial-scale=1'>"
             "<title>%s</title><style>%s</style></head><body><div class='top'></div><main>"
-            "<div class='head'>%s</div>%s<div class='foot'>%s</div></main><script>%s</script></body></html>\n"
-            % (esc(title), CSS, esc(head_line), body, "".join(foot), JS))
+            "<div class='head'>%s</div>%s%s<div class='foot'>%s</div></main><script>%s</script></body></html>\n"
+            % (esc(title), CSS, esc(head_line), top, body, "".join(foot), JS))
 
 
 # ---------------------------------------------------------------- 두 가지 화면
 
-def today_page(summary, lines=None, root=".", synthetic=None):
+def today_page(summary, lines=None, root=".", synthetic=None, nav=None, intro=None):
     """trader-kr/today.json (summary) 과 후보 폴더들로 '오늘 장' 화면. lines 는 today.py 가 보인 글."""
     if not summary:
         raise ReportError("trader-kr/today.json 이 없습니다. 먼저 today.py 를 돌리세요")
@@ -730,11 +753,12 @@ def today_page(summary, lines=None, root=".", synthetic=None):
     if lines:
         body.append(details("today.py 가 보인 글 그대로", "<div class='box mono'>%s</div>" % esc("\n".join(lines))))
     sources = ["trader-kr/today.json"] + ["%s/*.json" % c["dir"] for c in cands if c.get("dir")]
-    return page("오늘 장 %s" % now[:16], head_line, "".join(body), sources, NOTE_SYNTH if synthetic else NOTE_TOSS)
+    return page("오늘 장 %s" % now[:16], head_line, "".join(body), sources, NOTE_SYNTH if synthetic else NOTE_TOSS,
+                nav, intro)
 
 
 def files_page(plan=None, orders=None, risk=None, timemachine=None, journal=None, lab=None, config=None,
-               title="결과", synthetic=False, label_root=None):
+               title="결과", synthetic=False, label_root=None, nav=None, intro=None):
     """파일 경로로 한 후보 + 일지 + 실험실 화면 (데모가 쓴다)."""
     pl, od, rk, tm = read_json(plan), read_json(orders), read_json(risk), read_json(timemachine)
     rows, lb = read_jsonl(journal), read_json(lab)
@@ -762,7 +786,42 @@ def files_page(plan=None, orders=None, risk=None, timemachine=None, journal=None
         body.append(skipped("못 읽어서 뺀 것: %s" % ", ".join(missing)))
     sources = [(os.path.relpath(p, label_root) if label_root else p).replace(os.sep, "/")
                for p in (plan, orders, risk, timemachine, journal, lab) if p]
-    return page("day-trader-skill-kr %s" % title, head_line, "".join(body), sources, NOTE_SYNTH if synthetic else NOTE_TOSS)
+    return page("day-trader-skill-kr %s" % title, head_line, "".join(body), sources, NOTE_SYNTH if synthetic else NOTE_TOSS,
+                nav, intro)
+
+
+def demo_page(folder, nav=None, intro=None):
+    """demo.py 가 만든 폴더의 8단계 결과 한 쪽."""
+    k = lambda *p: os.path.join(folder, "trader-kr", *p)   # noqa: E731
+    return files_page(k("plan.json"), k("orders.json"), k("state", "risk.json"), k("timemachine.json"),
+                      k("journal.jsonl"), k("lab.json"), k("config.json"), title="데모", synthetic=True,
+                      label_root=folder, nav=nav, intro=intro)
+
+
+def demo_only(folder):
+    """공개용 쪽은 합성 자료로만: 데모 표시 파일과 각 파일의 자료 출처를 보고, 하나라도 아니면 멈춘다."""
+    if not os.path.exists(os.path.join(folder, DEMO_MARK)):
+        raise ReportError("%s 는 demo.py 가 만든 폴더가 아닙니다 (공개용 쪽은 합성 자료로만 만듭니다)" % folder)
+    summary = read_json(os.path.join(folder, "trader-kr", "today.json"))
+    if not summary or summary.get("source") != "offline":
+        raise ReportError("오늘 장 요약이 없거나 합성 자료가 아닙니다: %s" % os.path.join(folder, "trader-kr", "today.json"))
+    tms = [os.path.join(folder, "trader-kr", "timemachine.json")]
+    tms += [os.path.join(folder, c["dir"], "timemachine.json") for c in summary.get("candidates") or [] if c.get("dir")]
+    for p in tms:
+        doc = read_json(p)
+        if doc is not None and doc.get("source") != "offline":
+            raise ReportError("합성 자료가 아닌 재생 파일이 있습니다: %s" % p)
+    return summary
+
+
+def site(folder, out_dir, repo=None):
+    """데모 폴더로 공개용 쪽 두 개를 쓴다: index.html (8단계 결과), today.html (오늘 장 한 번에 보기)."""
+    summary = demo_only(folder)
+    tail = [("저장소", repo)] if repo else []
+    index = demo_page(folder, [("데모 8단계 결과", None), ("오늘 장 한 번에 보기", "today.html")] + tail, SITE_INTRO)
+    today = today_page(summary, None, folder, True, [("데모 8단계 결과", "index.html"), ("오늘 장 한 번에 보기", None)] + tail,
+                       SITE_INTRO)
+    return [write(os.path.join(out_dir, "index.html"), index), write(os.path.join(out_dir, "today.html"), today)]
 
 
 def write(path, text):
@@ -795,9 +854,17 @@ def main(argv=None):
     fl.add_argument("--synthetic", action="store_true", help="합성 자료라고 적는다")
     fl.add_argument("--out", default="trader-kr/report.html")
     fl.add_argument("--open", action="store_true")
+    st = sub.add_parser("site", help="데모 폴더로 공개용 쪽 두 개 (합성 자료만)")
+    st.add_argument("--demo", default="trader-kr-demo", help="demo.py 가 만든 폴더")
+    st.add_argument("--out", default="_site")
+    st.add_argument("--repo", help="머리 줄에 붙일 저장소 주소")
     ap.add_argument("--open", action="store_true", dest="open_top", help="만든 뒤 브라우저로 연다")
     a = ap.parse_args(argv)
     try:
+        if a.cmd == "site":
+            for p in site(a.demo, a.out, a.repo):
+                print("공개용 쪽을 %s 에 썼습니다." % p)
+            return 0
         if a.cmd == "files":
             text = files_page(a.plan, a.orders, a.risk, a.timemachine, a.journal, a.lab, a.config, a.title, a.synthetic)
             out, want_open = a.out, a.open

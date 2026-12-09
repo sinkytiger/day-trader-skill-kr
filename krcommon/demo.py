@@ -367,11 +367,7 @@ def demo(folder, replays, show, en=False):
                                              "--replays", str(min(replays, 2000))], show)
     gloss("today")
 
-    k = lambda name: os.path.join(folder, "trader-kr", name)   # noqa: E731
-    page = htmlreport.files_page(k("plan.json"), k("orders.json"), os.path.join(folder, "trader-kr", "state", "risk.json"),
-                                 k("timemachine.json"), k("journal.jsonl"), k("lab.json"), k("config.json"),
-                                 title="데모", synthetic=True, label_root=folder)
-    html_path = htmlreport.write(k("report.html"), page)
+    html_path = htmlreport.write(os.path.join(folder, "trader-kr", "report.html"), htmlreport.demo_page(folder))
 
     show("")
     show("8단계와 한 번에 보기를 모두 돌렸습니다. 만든 파일: %s" % os.path.join(os.path.abspath(folder), "trader-kr"))

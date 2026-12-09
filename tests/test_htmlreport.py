@@ -9,7 +9,7 @@ import shutil
 import tempfile
 import unittest
 
-from _load import load
+from _load import ROOT, load
 from krcommon import demo, htmlreport, krx
 
 journal = load("trader-kr-journal", "journal")
@@ -71,7 +71,8 @@ class FromDemo(unittest.TestCase):
             self.assertIn("%s주" % format(r["shares"], ","), self.page)
         self.assertIn(htmlreport.esc("수량 %d주: 한도 %d개 중 '%s' 이 정했습니다"
                                      % (sizing["qty"], len(sizing["limits"]), sizing["bound_by"])), self.page)
-        rows = [json.loads(x) for x in open(self.k("journal.jsonl"), encoding="utf-8") if x.strip()]
+        with open(self.k("journal.jsonl"), encoding="utf-8") as fh:
+            rows = [json.loads(x) for x in fh if x.strip()]
         s, _ = journal.summarize(rows, krx.read_config(self.k("config.json")))
         self.assertIn(htmlreport.signed_won(s["pnl_net"]), self.page)
         lab = read(self.k("lab.json"))
@@ -118,6 +119,66 @@ class FromDemo(unittest.TestCase):
                 self.assertIn("1. SYN001 합성종목", fh.read())
         finally:
             os.chdir(old)
+
+    def test_site_pages_link_to_each_other_and_say_synthetic(self):
+        out = os.path.join(self.tmp, "_site")
+        paths = htmlreport.site(self.dir, out, "https://github.com/OWNER/REPO")
+        self.assertEqual(sorted(os.path.basename(p) for p in paths), ["index.html", "today.html"])
+        with open(os.path.join(out, "index.html"), encoding="utf-8") as fh:
+            index = fh.read()
+        with open(os.path.join(out, "today.html"), encoding="utf-8") as fh:
+            today = fh.read()
+        self.assertIn("<span class='here'>데모 8단계 결과</span><a href='today.html'>", index)
+        self.assertIn("<a href='index.html'>데모 8단계 결과</a><span class='here'>", today)
+        for page in (index, today):
+            self.assertIn(htmlreport.esc(htmlreport.SITE_INTRO), page)
+            self.assertIn(htmlreport.NOTE_SYNTH, page)
+            self.assertNotIn(htmlreport.NOTE_TOSS, page)
+            self.assertIn("<a href='https://github.com/OWNER/REPO'>저장소</a>", page)
+            # 바깥 주소는 저장소 링크 하나뿐이고, 불러오는 것은 없다
+            self.assertEqual(re.findall(r"https?://[^'\"<\s]+", page), ["https://github.com/OWNER/REPO"])
+            self.assertNotRegex(page, r"<(img|link|iframe)\b|<script[^>]+src=")
+        self.assertIn("SYN001 합성종목: 위험 점검 PASS, 119주", index)
+        self.assertIn("1. SYN001 합성종목: 위험 점검 PASS, 119주", today)
+        self.assertEqual(fan_data(today)["bands"], read(self.k("today/SYN001/timemachine.json"))["mc"]["bands"])
+
+    def test_site_refuses_anything_but_the_synthetic_demo(self):
+        """공개용 쪽은 합성 자료로만: 데모 표시가 없거나, 재생 파일 하나라도 토스 자료면 멈춘다."""
+        copy = os.path.join(self.tmp, "copy")
+        shutil.copytree(self.dir, copy)
+        out = os.path.join(self.tmp, "out")
+        tm = os.path.join(copy, "trader-kr", "today", "SYN001", "timemachine.json")
+        doc = read(tm)
+        doc["source"] = "toss"
+        krx.write_json(tm, doc)
+        with self.assertRaises(htmlreport.ReportError):
+            htmlreport.site(copy, out)
+        doc["source"] = "offline"
+        krx.write_json(tm, doc)
+        summary = read(os.path.join(copy, "trader-kr", "today.json"))
+        summary["source"] = "toss"
+        krx.write_json(os.path.join(copy, "trader-kr", "today.json"), summary)
+        with self.assertRaises(htmlreport.ReportError):
+            htmlreport.site(copy, out)
+        summary["source"] = "offline"
+        krx.write_json(os.path.join(copy, "trader-kr", "today.json"), summary)
+        os.remove(os.path.join(copy, demo.MARK))
+        with self.assertRaises(htmlreport.ReportError):
+            htmlreport.site(copy, out)
+        self.assertFalse(os.path.exists(out))
+        self.assertEqual(htmlreport.DEMO_MARK, demo.MARK)
+
+    def test_pages_workflow_builds_only_the_demo(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "pages.yml"), encoding="utf-8") as fh:
+            wf = fh.read()
+        self.assertNotIn("secrets.", wf)
+        self.assertIn("krcommon/demo.py --dir site-demo", wf)
+        self.assertIn("htmlreport.py site --demo site-demo --out _site", wf)
+        self.assertIn("path: _site", wf)
+        self.assertNotRegex(wf, r"trader-kr/")       # 내 매매 폴더는 읽지 않는다
+        for name in ("README.md", "README.en.md"):
+            with open(os.path.join(ROOT, name), encoding="utf-8") as fh:
+                self.assertIn("https://sinkytiger.github.io/day-trader-skill-kr/", fh.read(), name)
 
 
 class Pieces(unittest.TestCase):

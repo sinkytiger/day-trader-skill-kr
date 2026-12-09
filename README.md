@@ -23,6 +23,9 @@ git clone https://github.com/sinkytiger/day-trader-skill-kr.git && cd day-trader
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/sinkytiger/day-trader-skill-kr?quickstart=1)
 
+**설치 없이 결과 화면만 보기.** 데모가 만든 그림 화면을 [sinkytiger.github.io/day-trader-skill-kr](https://sinkytiger.github.io/day-trader-skill-kr/) 에서 바로 볼 수
+있다. 합성 종목 3개로 만든 화면이고, main 에 커밋이 올라올 때마다 GitHub Actions 가 다시 만든다.
+
 **Claude Code 에 설치.**
 
 ```
@@ -77,7 +80,7 @@ git clone https://github.com/sinkytiger/day-trader-skill-kr.git && cd day-trader
 스크립트를 불러오지 않아 인터넷 없이도 열린다. 실제 시세로 "오늘 장 봐 줘" 를 하면 `trader-kr/today/report.html` 이 같은
 모양으로 생긴다. 토스증권 시세가 들어 있으니 본인만 보고 공유하거나 게시하지 않는다.
 
-![데모가 쓴 그림 화면의 윗부분: 남은 장 재생 가격 띠와 먼저 닿은 쪽 막대 (합성 자료)](docs/report.ko.png)
+[![데모가 쓴 그림 화면의 윗부분: 남은 장 재생 가격 띠와 먼저 닿은 쪽 막대 (합성 자료)](docs/report.ko.png)](https://sinkytiger.github.io/day-trader-skill-kr/)
 
 ## 스킬 17종
 
@@ -413,7 +416,7 @@ krcommon/               krx.py (시장 규칙), toss.py (토스증권 시세), t
 tests/                  unittest, 가짜 토스증권 서버
 docs/                   demo.ko.gif, demo.en.gif, today-card.*.png (데모 출력 그림), make_demo_gif.py (그림 만들기, Pillow 필요),
                         report.ko.png (데모 그림 화면)
-.github/workflows/      tests.yml (시험과 데모, 키 없음)
+.github/workflows/      tests.yml (시험과 데모, 키 없음), pages.yml (데모 그림 화면을 GitHub Pages 에, 합성 자료만)
 THIRD_PARTY_NOTICES.md  다른 저장소에서 옮기거나 참고한 것 (원본, 라이선스, 바꾼 것)
 LICENSES/               Apache-2.0.txt (논지 추적이 옮긴 원본의 라이선스 전문)
 ```

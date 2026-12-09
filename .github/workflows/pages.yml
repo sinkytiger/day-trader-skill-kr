@@ -1,0 +1,48 @@
+# 키 없는 데모가 합성 자료로 만든 그림 화면을 GitHub Pages 에 올린다. 키도 비밀값도 쓰지 않는다.
+# htmlreport.py site 는 demo.py 가 만든 폴더만 받고, 합성 자료가 아닌 파일이 하나라도 있으면 멈춘다.
+name: pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: demo (synthetic data, no keys)
+        run: python -X utf8 krcommon/demo.py --dir site-demo
+      - name: chart pages
+        run: python -X utf8 krcommon/htmlreport.py site --demo site-demo --out _site --repo "https://github.com/${{ github.repository }}"
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
