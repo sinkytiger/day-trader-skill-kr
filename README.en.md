@@ -99,6 +99,16 @@ The synthetic data is a seeded random walk, so the numbers mean nothing about an
 what each step checks. The GIF is drawn from this same run by `docs/make_demo_gif.py`, which needs Pillow; the skills
 and the demo do not.
 
+The demo also writes `trader-kr-demo/trader-kr/report.html`: the same results as one page of charts. It shows the
+price band of the replays (hover to see the numbers at each time), the limit that set the share count, the risk
+check, the journal and the lab's rule-by-rule dot plot. Each chart has a table view. Numbers and verdict sentences
+are copied from the files each skill wrote. The page loads no outside fonts or scripts, so it opens offline; its
+labels are in Korean. Asking Claude "오늘 장 봐 줘" on live data writes `trader-kr/today/report.html` in the same
+layout. It contains Toss Securities prices, so keep it to yourself. In a Codespace, open the file and press Show
+Preview at the top right of the editor (the Live Preview extension is installed with the Codespace).
+
+![Top of the demo's chart page: price band of the replays and which side was hit first (synthetic data)](docs/report.ko.png)
+
 ## The seventeen skills
 
 | Command | What it does |

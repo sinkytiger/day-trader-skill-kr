@@ -261,12 +261,20 @@ def plan_report(s, order, notes=()):
     return "\n".join(L)
 
 
-def write_orders(path, orders, cfg, source="", now_kst=None):
+SIZING_KEYS = ("symbol", "entry", "entry_from", "stop", "target", "risk_per_share", "budget", "cash_available",
+               "max_loss_per_trade_krw", "limits", "qty", "bound_by", "cost", "max_loss", "gain_at_target",
+               "reward_risk_net", "cost_to_risk", "stop_slippage_per_share")
+
+
+def write_orders(path, orders, cfg, source="", now_kst=None, sizing=None):
     doc = {"created_by": "trader-kr-budget", "created_at": (now_kst or krx.kst_now()).strftime("%Y-%m-%d %H:%M:%S"),
            "status": "proposed", "send_orders": bool(cfg.get("send_orders", False)),
            "note": "제안일 뿐입니다. trader-kr-risk 가 이 주문을 통과시키고 당신이 채팅에서 그 주문에 yes 라고 해야만 다음 단계로 갑니다. "
                    "보내는 것은 trader-kr-broker (한국투자증권 모의투자) 뿐입니다.",
            "source": source, "orders": orders}
+    if sizing:
+        # 수량을 정한 한도 표. 주문 지문(risk 의 fingerprint)에는 들어가지 않고, 그림 화면이 읽는다
+        doc["sizing"] = {k: sizing.get(k) for k in SIZING_KEYS}
     krx.write_json(path, doc)
 
 
@@ -309,7 +317,8 @@ def run(a):
     s = size_trade(plan, cfg, a.budget, limit, price, cash, today, book)
     order = order_proposal(s)
     if order and a.write:
-        write_orders(a.write, [order], cfg, "trader-kr/plan.json (%s %s %s)" % (s["symbol"], s["setup"] or "계획", s["date"]), now)
+        write_orders(a.write, [order], cfg, "trader-kr/plan.json (%s %s %s)" % (s["symbol"], s["setup"] or "계획", s["date"]), now,
+                     sizing=s)
     if a.json:
         print(json.dumps({"sizing": s, "orders": [order] if order else [], "notes": notes}, ensure_ascii=False, indent=2))
     else:

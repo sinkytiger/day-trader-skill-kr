@@ -57,6 +57,7 @@ python "${CLAUDE_SKILL_DIR}/today.py" --offline bars --status status.json --now 
 | `trader-kr/today/<종목>/` | 후보마다 entry, plan, orders, risk, timemachine JSON |
 | `trader-kr/today/report.md` | 단계마다 부른 명령과 전체 출력 |
 | `trader-kr/today.json` | 이번 실행의 요약 (단계, 후보, 판정) |
+| `trader-kr/today/report.html` | 같은 결과를 그림으로 (재생 가격 띠, 수량 한도, 위험 점검). 브라우저로 연다 |
 
 ## 절차
 
@@ -69,6 +70,8 @@ python "${CLAUDE_SKILL_DIR}/today.py" --offline bars --status status.json --now 
    토스증권 앱에서 샀다면 `python "${CLAUDE_SKILL_DIR}/../trader-kr-journal/journal.py" sync` 로 체결을 읽어 오면
    이 후보의 계획과 묶인다 (읽기만).
 6. 한 후보를 더 자세히 보고 싶다고 하면 `trader-kr/today/report.md` 의 그 후보 부분을 보여 주거나 각 스킬을 따로 부른다.
+   그림으로 보고 싶다고 하면 `trader-kr/today/report.html` 을 브라우저로 열라고 알려 준다. 토스증권 시세가 들어 있으니
+   본인만 보고 공유하거나 게시하지 말라는 말도 함께 한다.
 7. 처음 재생하는 종목은 지난 60 거래일 1분봉을 받느라 종목당 1~3분 걸린다고 미리 말한다. 급하면 `--sim 0`.
 
 ## 예시 (합성 자료)

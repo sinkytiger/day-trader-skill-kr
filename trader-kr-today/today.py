@@ -15,7 +15,8 @@
   장 마감 뒤        오늘 거래 일지
 
 각 단계는 다른 스킬의 스크립트를 그대로 부른다 (같은 프로세스, 토스증권 연결 하나). 후보마다 파일은
-trader-kr/today/<종목>/ 에, 단계별 전체 출력은 trader-kr/today/report.md 에, 요약은 trader-kr/today.json 에 남긴다.
+trader-kr/today/<종목>/ 에, 단계별 전체 출력은 trader-kr/today/report.md 에, 요약은 trader-kr/today.json 에,
+그림 화면(재생 가격 띠, 수량 한도, 위험 점검)은 trader-kr/today/report.html 에 남긴다.
 주문은 내지 않는다.
 """
 
@@ -30,7 +31,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from krcommon import bars as kbars, data, krx  # noqa: E402
+from krcommon import bars as kbars, data, htmlreport, krx  # noqa: E402
 
 BASE = "trader-kr/today"
 SUMMARY = "trader-kr/today.json"
@@ -209,7 +210,8 @@ def plan_one(log, a, hit, now_text, now, status_doc, budget):
         return c
     s = sized["sizing"]
     c["size"] = {k: s.get(k) for k in ("qty", "cost", "max_loss", "gain_at_target", "entry", "entry_from",
-                                       "bound_by", "book_buy", "reward_risk_net")}
+                                       "bound_by", "book_buy", "reward_risk_net", "limits",
+                                       "stop_slippage_per_share")}
     c["notes"] = sized.get("notes") or []
     if not sized.get("orders"):
         c.update(verdict="주문 없음", reasons=[s.get("refusal") or "수량이 0입니다"])
@@ -349,7 +351,8 @@ def run(a, show):
     when = "%s (%s) %s" % (now.date().isoformat(), WEEKDAYS[now.weekday()], now.strftime("%H:%M"))
     status_doc = krx.read_json(a.status, "종목 상태 파일") if a.status else None
     log = Log()
-    summary = {"created_by": "trader-kr-today", "now": now_text, "phase": ph, "candidates": []}
+    summary = {"created_by": "trader-kr-today", "now": now_text, "phase": ph, "candidates": [],
+               "source": "offline" if a.offline else "toss"}
     lines = []
 
     if ph == "closed":
@@ -395,6 +398,12 @@ def run(a, show):
     krx.write_json(SUMMARY, summary)
     if log.steps:
         lines.insert(-2, "단계별 전체 출력: %s" % report)
+    try:
+        # 그림 화면은 덤이다: 못 만들어도 점검 결과는 그대로 두고, 못 만든 이유를 보인다
+        htmlreport.write(htmlreport.TODAY_OUT, htmlreport.today_page(summary, list(lines), "."))
+        lines.insert(-2, "그림으로 보기: %s (브라우저로 여세요)" % htmlreport.TODAY_OUT)
+    except Exception as e:   # noqa: BLE001
+        lines.insert(-2, "그림 화면을 못 만들었습니다: %s" % e)
     for x in lines:
         show(x)
     return 0

@@ -71,6 +71,14 @@ git clone https://github.com/sinkytiger/day-trader-skill-kr.git && cd day-trader
 (나머지 24개는 거래 없음).
 ```
 
+같은 결과를 그림으로도 남긴다. 데모가 끝나면 `trader-kr-demo/trader-kr/report.html` 을 브라우저로 연다. 남은 장 재생의
+가격 띠 (마우스를 올리면 그 시각의 숫자가 뜬다), 수량을 정한 한도, 위험 점검, 거래 일지, 실험실의 규칙별 점 그림이 한
+쪽에 있고, 그림마다 같은 숫자를 표로도 볼 수 있다. 숫자와 판정 문장은 각 스킬이 남긴 파일 그대로 옮긴다. 외부 글꼴이나
+스크립트를 불러오지 않아 인터넷 없이도 열린다. 실제 시세로 "오늘 장 봐 줘" 를 하면 `trader-kr/today/report.html` 이 같은
+모양으로 생긴다. 토스증권 시세가 들어 있으니 본인만 보고 공유하거나 게시하지 않는다.
+
+![데모가 쓴 그림 화면의 윗부분: 남은 장 재생 가격 띠와 먼저 닿은 쪽 막대 (합성 자료)](docs/report.ko.png)
+
 ## 스킬 17종
 
 | 명령 | 이름 | 하는 일 |
@@ -136,7 +144,8 @@ python krcommon/demo.py --en     # 단계마다 영어 요약 줄을 붙여서 (
 ```
 
 합성 종목 3개(실제 시세 아님)로 8단계를 차례로 돌리고, 끝에 같은 자료로 `/trader-kr-today` 한 번에 보기를 보여 준다. 각 스킬이 쓰는 스크립트를 오프라인 옵션으로 그대로 부르고,
-돌린 명령과 출력을 단계마다 보여 준다. 몇 초면 끝나고, 결과 파일은 `trader-kr-demo/trader-kr/` 에 남는다. 네트워크를
+돌린 명령과 출력을 단계마다 보여 준다. 몇 초면 끝나고, 결과 파일과 그림 화면 `report.html` 은 `trader-kr-demo/trader-kr/` 에
+남는다. Codespaces 에서는 그 파일을 열고 편집기 오른쪽 위의 Show Preview 단추를 누른다 (Live Preview 확장이 함께 깔린다). 네트워크를
 쓰지 않고 실제 키도 읽지 않는다: 스크립트의 홈 폴더를 데모 폴더로 바꾸고 키 환경변수를 지운 채 돌린다. 플러그인으로
 설치했다면 Claude 에게 "데모 돌려 줘" 라고 하면 된다.
 
@@ -156,6 +165,7 @@ PASS  #1 매수 SYN001 합성종목 119주, 진입
 
 위 GIF 와 그림(`docs/demo.ko.gif`, `docs/demo.en.gif`, `docs/today-card.ko.png`, `docs/today-card.en.png`)은
 `python docs/make_demo_gif.py` 가 이 데모를 돌린 출력에서 줄을 골라 그린 것이다 (그림을 그리는 데만 Pillow 가 필요하다).
+`docs/report.ko.png` 는 같은 데모가 쓴 `report.html` 을 크롬으로 찍은 것이다.
 
 ## 설치
 
@@ -398,9 +408,11 @@ trader-kr-broker/       SKILL.md, broker.py (한국투자증권 모의투자 주
 krcommon/               krx.py (시장 규칙), toss.py (토스증권 시세), tossacct.py (토스증권 계좌 읽기, GET 만),
                         bars.py (1분봉 캐시, 5분봉), data.py,
                         dart.py (그날 공시), dartdoc.py (공시 원문, 개인 정보 가림), watch.py (관심 종목과 기간), financials.py (DART 사업보고서 재무제표, 시가총액), krxdata.py (KRX 공식 일봉), kis.py (한국투자증권 모의투자), keys.py (키 등록), liquidity.py (호가창),
-                        doctor.py (연결 점검), demo.py (키 없이 8단계), synth.py (합성 1분봉)
+                        doctor.py (연결 점검), demo.py (키 없이 8단계), synth.py (합성 1분봉),
+                        htmlreport.py (결과 그림 화면, report.html)
 tests/                  unittest, 가짜 토스증권 서버
-docs/                   demo.ko.gif, demo.en.gif, today-card.*.png (데모 출력 그림), make_demo_gif.py (그림 만들기, Pillow 필요)
+docs/                   demo.ko.gif, demo.en.gif, today-card.*.png (데모 출력 그림), make_demo_gif.py (그림 만들기, Pillow 필요),
+                        report.ko.png (데모 그림 화면)
 .github/workflows/      tests.yml (시험과 데모, 키 없음)
 THIRD_PARTY_NOTICES.md  다른 저장소에서 옮기거나 참고한 것 (원본, 라이선스, 바꾼 것)
 LICENSES/               Apache-2.0.txt (논지 추적이 옮긴 원본의 라이선스 전문)

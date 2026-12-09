@@ -25,7 +25,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from krcommon import krx, liquidity, synth  # noqa: E402
+from krcommon import htmlreport, krx, liquidity, synth  # noqa: E402
 
 MARK = ".trader-kr-demo"
 DAY = synth.PLAN_DAY.isoformat()
@@ -160,7 +160,8 @@ def read(folder, name):
 EN_INTRO = ("Offline demo on three synthetic stocks (made-up prices, not market data). No network, no API keys. "
             "Each step runs the script Claude runs for that skill. The scripts print Korean; the EN lines "
             "summarize each step from the files it wrote.")
-EN_OUTRO = ("All eight steps and the one-card view ran. No order was sent. Orders exist only in /trader-kr-broker: "
+EN_OUTRO = ("All eight steps and the one-card view ran. trader-kr/report.html shows the same results as charts. "
+            "No order was sent. Orders exist only in /trader-kr-broker: "
             "a Korea Investment & Securities paper account, after a risk-check PASS, your \"yes\" in chat and a "
             "tool approval.")
 STOP_RULES_EN = {"or_mid": "opening-range midpoint", "or_low": "opening-range low"}
@@ -366,8 +367,15 @@ def demo(folder, replays, show, en=False):
                                              "--replays", str(min(replays, 2000))], show)
     gloss("today")
 
+    k = lambda name: os.path.join(folder, "trader-kr", name)   # noqa: E731
+    page = htmlreport.files_page(k("plan.json"), k("orders.json"), os.path.join(folder, "trader-kr", "state", "risk.json"),
+                                 k("timemachine.json"), k("journal.jsonl"), k("lab.json"), k("config.json"),
+                                 title="데모", synthetic=True, label_root=folder)
+    html_path = htmlreport.write(k("report.html"), page)
+
     show("")
     show("8단계와 한 번에 보기를 모두 돌렸습니다. 만든 파일: %s" % os.path.join(os.path.abspath(folder), "trader-kr"))
+    show("그림으로 보기: %s (브라우저로 여세요)" % os.path.abspath(html_path))
     show("주문은 보내지 않았습니다. 주문은 /trader-kr-broker 가 한국투자증권 모의투자 계좌로만, 세 겹 승인 뒤에 냅니다.")
     show("실제 시세로 돌리려면: python krcommon/keys.py toss, python krcommon/doctor.py 뒤에 Claude 에게 스킬을 부탁합니다.")
     if en:
