@@ -618,7 +618,7 @@ def time_machine(chart, plan, now_kst, replays=10000, seed=19, window=2, until=N
     lb = chart["bars"][-1]
     return {
         "created_by": "trader-kr-timemachine", "created_at": now_kst.strftime("%Y-%m-%d %H:%M:%S"),
-        "source": chart.get("source"),
+        "source": chart.get("source"), "synthetic": bool(chart.get("synthetic")),
         "data": {"symbol": sym, "interval": "5m (1분봉을 묶음)",
                  "last_bar": krx.kst_of(lb["t"] + 60).strftime("%Y-%m-%d %H:%M"), "short_sessions_left_out": short},
         "plan": plan_out, "mc": mc, "blocks": blocks, "history": history, "verdict": verdict(mc),

@@ -235,7 +235,36 @@ def load_offline(path, symbol):
     out = chart_doc(symbol, bars, "offline", name=doc.get("name"))
     if doc.get("data_time"):
         out["data_time"] = int(doc["data_time"])
+    if is_synthetic(doc):
+        out["synthetic"] = True   # 합성 자료 파일 (synth.py). 저장해 둔 실제 시세 파일에는 붙지 않는다
     return out
+
+
+def is_synthetic(doc):
+    """분봉 문서가 합성 자료라고 스스로 적었나 (synth.py 가 쓰는 "source": "synthetic"). 표시가 없으면 실제 시세로 본다."""
+    return isinstance(doc, dict) and doc.get("source") == "synthetic"
+
+
+def offline_synthetic(path):
+    """저장된 1분봉 폴더 (또는 파일 하나) 의 분봉 파일이 모두 합성 자료인가.
+    파일이 없거나, 하나라도 표시가 없거나 못 읽으면 False: 그 결과 화면은 실제 시세로 다룬다."""
+    if not path or not os.path.exists(path):
+        return False
+    if os.path.isdir(path):
+        names = sorted(n for n in os.listdir(path) if n.endswith(".json") or n.endswith(".json.gz"))
+        files = [os.path.join(path, n) for n in names]
+    else:
+        files = [path]
+    if not files:
+        return False
+    for p in files:
+        try:
+            doc = json.loads(read_text(p))
+        except (OSError, ValueError):
+            return False
+        if not is_synthetic(doc):
+            return False
+    return True
 
 
 # ---------------------------------------------------------------- 하루 단위

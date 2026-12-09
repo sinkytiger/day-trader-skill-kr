@@ -316,25 +316,29 @@ class FromDemo(unittest.TestCase):
             self.assertEqual(korean_left(page, self.copied_korean(*files)), [], name)
 
     def test_site_refuses_anything_but_the_synthetic_demo(self):
-        """공개용 쪽은 합성 자료로만: 데모 표시가 없거나, 재생 파일 하나라도 토스 자료면 멈춘다."""
+        """공개용 쪽은 합성 자료로만: 데모 표시가 없거나, 요약·재생 파일 하나라도 합성 표시가 없으면 멈춘다.
+        저장해 둔 토스 분봉으로 돌린 결과 ("offline" 인데 합성 표시 없음) 도 막는다."""
         copy = os.path.join(self.tmp, "copy")
         shutil.copytree(self.dir, copy)
         out = os.path.join(self.tmp, "out")
+        unmarked = ({"source": "toss", "synthetic": False}, {"source": "offline", "synthetic": False},
+                    {"source": "offline"})
         tm = os.path.join(copy, "trader-kr", "today", "SYN001", "timemachine.json")
         doc = read(tm)
-        doc["source"] = "toss"
+        self.assertIs(doc["synthetic"], True)
+        for bad in unmarked:
+            krx.write_json(tm, dict({k: v for k, v in doc.items() if k != "synthetic"}, **bad))
+            with self.assertRaises(htmlreport.ReportError, msg=bad):
+                htmlreport.site(copy, out)
         krx.write_json(tm, doc)
-        with self.assertRaises(htmlreport.ReportError):
-            htmlreport.site(copy, out)
-        doc["source"] = "offline"
-        krx.write_json(tm, doc)
-        summary = read(os.path.join(copy, "trader-kr", "today.json"))
-        summary["source"] = "toss"
-        krx.write_json(os.path.join(copy, "trader-kr", "today.json"), summary)
-        with self.assertRaises(htmlreport.ReportError):
-            htmlreport.site(copy, out)
-        summary["source"] = "offline"
-        krx.write_json(os.path.join(copy, "trader-kr", "today.json"), summary)
+        summary_path = os.path.join(copy, "trader-kr", "today.json")
+        summary = read(summary_path)
+        self.assertIs(summary["synthetic"], True)
+        for bad in unmarked:
+            krx.write_json(summary_path, dict({k: v for k, v in summary.items() if k != "synthetic"}, **bad))
+            with self.assertRaises(htmlreport.ReportError, msg=bad):
+                htmlreport.site(copy, out)
+        krx.write_json(summary_path, summary)
         os.remove(os.path.join(copy, demo.MARK))
         with self.assertRaises(htmlreport.ReportError):
             htmlreport.site(copy, out)
@@ -388,6 +392,19 @@ class Pieces(unittest.TestCase):
         self.assertIn("시험 기간 거래가 없습니다.", page)
         with self.assertRaises(htmlreport.ReportError):
             htmlreport.files_page(plan=os.path.join(self.tmp, "nope.json"))
+
+    def test_today_page_says_synthetic_only_when_the_files_say_so(self):
+        """저장된 파일 ("offline") 이라고 합성은 아니다: 합성 표시가 없으면 공유하지 말라고 적는다."""
+        base = {"now": "2026-10-28 08:30:00", "phase": "pre", "candidates": []}
+        saved = htmlreport.today_page(dict(base, source="offline"), ["오늘 장"])
+        self.assertIn(htmlreport.NOTE_SAVED, saved)
+        self.assertIn("| 저장된 파일", saved)
+        self.assertNotIn(htmlreport.NOTE_SYNTH, saved)
+        self.assertNotIn("| 합성 자료", saved)
+        synthetic = htmlreport.today_page(dict(base, source="offline", synthetic=True), ["오늘 장"])
+        self.assertIn(htmlreport.NOTE_SYNTH, synthetic)
+        self.assertIn("| 합성 자료", synthetic)
+        self.assertNotIn(htmlreport.NOTE_SAVED, synthetic)
 
     def test_today_page_before_the_open_and_with_toss_data(self):
         summary = {"now": "2026-10-28 08:30:00", "phase": "pre", "candidates": [], "source": "toss"}

@@ -55,6 +55,8 @@ SITE_INTRO = ("키 없는 데모가 GitHub Actions 에서 합성 종목 3개로 
 NOTE_SYNTH = "합성 자료 (키 없는 데모). 실제 시세가 아닙니다."
 NOTE_TOSS = ("토스증권 시세로 계산한 숫자가 들어 있습니다. 본인 매매 참고용이고, 이 화면을 공유하거나 게시하지 마세요 "
              "(토스증권 Open API 이용 조건).")
+NOTE_SAVED = ("저장된 파일로 계산한 숫자입니다. 파일에 합성 자료라는 표시가 없어 실제 시세 (토스증권 등) 로 다룹니다. "
+              "본인 매매 참고용이고, 이 화면을 공유하거나 게시하지 마세요 (토스증권 Open API 이용 조건).")
 NOTE_OWN = ("본인 거래 기록입니다 (토스증권에서 읽어 온 체결이 들어 있을 수 있습니다). 본인만 보고 공유하거나 게시하지 "
             "마세요.")
 NOTE_EXAMPLE = ("예시 일지는 합성 자료입니다. 4단계 타임머신이 같은 규칙을 지난 거래일에 다시 적용한 거래를 일지 줄로 옮기고, "
@@ -69,6 +71,9 @@ SITE_INTRO_EN = ("Made by the keyless demo in GitHub Actions on three synthetic 
 NOTE_SYNTH_EN = "Synthetic data (keyless demo). Not market prices."
 NOTE_TOSS_EN = ("Contains numbers computed from Toss Securities prices. For your own trading only: do not share or "
                 "post this page (Toss Securities Open API terms).")
+NOTE_SAVED_EN = ("Computed from saved files that are not marked synthetic, so they are treated as market prices (for "
+                 "example Toss Securities). For your own trading only: do not share or post this page (Toss Securities "
+                 "Open API terms).")
 NOTE_OWN_EN = ("Your own trade record (it may include fills read from Toss Securities). Keep it to yourself: do not "
                "share or post it.")
 NOTE_ADVICE_EN = "No order was placed. Education and tooling only, not financial advice."
@@ -1775,9 +1780,12 @@ def page(title, head_line, body, sources, data_note, nav=None, intro=None):
 
 # ---------------------------------------------------------------- 두 가지 화면
 
-def data_note(synthetic):
+def data_note(synthetic, saved=False):
+    """합성 자료가 아니면 공유하지 말라는 문구. saved 는 저장된 파일 (합성 표시 없음) 로 돌린 경우."""
     if synthetic:
         return tr(NOTE_SYNTH, NOTE_SYNTH_EN)
+    if saved:
+        return tr(NOTE_SAVED, NOTE_SAVED_EN)
     return tr(NOTE_TOSS, NOTE_TOSS_EN)
 
 
@@ -1786,11 +1794,14 @@ def today_page(summary, lines=None, root=".", synthetic=None, nav=None, intro=No
     if not summary:
         raise ReportError("trader-kr/today.json 이 없습니다. 먼저 today.py 를 돌리세요")
     if synthetic is None:
-        synthetic = summary.get("source") == "offline"
+        # "offline" 은 저장된 파일이라는 뜻일 뿐이다. 파일이 모두 합성 자료라고 적혀 있을 때만 합성으로 본다
+        synthetic = summary.get("synthetic") is True
+    saved = not synthetic and summary.get("source") == "offline"
     cands = summary.get("candidates") or []
     now = summary.get("now") or ""
-    head_line = "day-trader-skill-kr | %s | %s%s" % (tr("오늘 장", "today"), now[:16],
-                                                    tr(" | 합성·저장 자료", " | synthetic data") if synthetic else "")
+    tag = (tr(" | 합성 자료", " | synthetic data") if synthetic
+           else tr(" | 저장된 파일", " | saved files") if saved else "")
+    head_line = "day-trader-skill-kr | %s | %s%s" % (tr("오늘 장", "today"), now[:16], tag)
     body = []
     if cands:
         n_pass = sum(1 for c in cands if c.get("verdict") == "PASS")
@@ -1817,8 +1828,8 @@ def today_page(summary, lines=None, root=".", synthetic=None, nav=None, intro=No
         body.append(details(tr("today.py 가 보인 글 그대로", "What today.py printed (Korean)"),
                             "<div class='box mono'>%s</div>" % esc("\n".join(lines))))
     sources = ["trader-kr/today.json"] + ["%s/*.json" % c["dir"] for c in cands if c.get("dir")]
-    return page(tr("오늘 장 %s", "Today %s") % now[:16], head_line, "".join(body), sources, data_note(synthetic),
-                nav, intro)
+    return page(tr("오늘 장 %s", "Today %s") % now[:16], head_line, "".join(body), sources,
+                data_note(synthetic, saved), nav, intro)
 
 
 def files_page(plan=None, orders=None, risk=None, timemachine=None, journal=None, lab=None, config=None,
@@ -1930,17 +1941,18 @@ def demo_page(folder, nav=None, intro=None):
 
 
 def demo_only(folder):
-    """공개용 쪽은 합성 자료로만: 데모 표시 파일과 각 파일의 자료 출처를 보고, 하나라도 아니면 멈춘다."""
+    """공개용 쪽은 합성 자료로만: 데모 표시 파일과 각 파일의 합성 자료 표시를 보고, 하나라도 아니면 멈춘다.
+    "source": "offline" 은 저장된 파일이라는 뜻일 뿐이라 보지 않는다 (저장해 둔 토스증권 분봉도 offline 이다)."""
     if not os.path.exists(os.path.join(folder, DEMO_MARK)):
         raise ReportError("%s 는 demo.py 가 만든 폴더가 아닙니다 (공개용 쪽은 합성 자료로만 만듭니다)" % folder)
     summary = read_json(os.path.join(folder, "trader-kr", "today.json"))
-    if not summary or summary.get("source") != "offline":
+    if not summary or summary.get("synthetic") is not True:
         raise ReportError("오늘 장 요약이 없거나 합성 자료가 아닙니다: %s" % os.path.join(folder, "trader-kr", "today.json"))
     tms = [os.path.join(folder, "trader-kr", "timemachine.json")]
     tms += [os.path.join(folder, c["dir"], "timemachine.json") for c in summary.get("candidates") or [] if c.get("dir")]
     for p in tms:
         doc = read_json(p)
-        if doc is not None and doc.get("source") != "offline":
+        if doc is not None and doc.get("synthetic") is not True:
             raise ReportError("합성 자료가 아닌 재생 파일이 있습니다: %s" % p)
     return summary
 

@@ -117,7 +117,8 @@ loads no outside fonts or scripts, so it opens offline. Asking Claude "오늘 �
 `trader-kr/today/report.html` in the same layout, and `python krcommon/htmlreport.py journal --en` draws your own
 journal to `trader-kr/journal.html`. `python krcommon/htmlreport.py lab --en` draws your lab results and locked rules
 (forward tests) to `trader-kr/lab.html`: cumulative R since the lock, trades left before the verdict, and the 95% CI
-the verdict uses. All of these hold your own data, so keep them to yourself. In a Codespace, open the file
+the verdict uses. All of these hold your own data, so keep them to yourself. A today page run from saved files is treated as
+market data and carries a do-not-share note, unless every file is marked synthetic (`"source": "synthetic"`). In a Codespace, open the file
 and press Show Preview at the top right of the editor (the Live Preview extension is installed with the Codespace).
 
 [![Top of the demo's chart page in English: price band of the replays and which side was hit first (synthetic data)](docs/report.en.png)](https://sinkytiger.github.io/day-trader-skill-kr/en/)

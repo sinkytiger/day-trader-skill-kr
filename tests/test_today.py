@@ -11,7 +11,7 @@ import unittest
 from _load import load
 import synth
 from fake_toss import FakeToss, stock_info
-from krcommon import dart, data, demo, krx, toss
+from krcommon import bars as kbars, dart, data, demo, htmlreport, krx, toss
 
 today = load("trader-kr-today", "today")
 
@@ -45,6 +45,52 @@ class Offline(unittest.TestCase):
             code = today.main(["--offline", "bars", "--status", "status.json", "--now", now, "--replays", "300"]
                               + list(extra))
         return code, out.getvalue()
+
+    def page(self):
+        with open(htmlreport.TODAY_OUT, encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_saved_files_count_as_synthetic_only_when_marked(self):
+        """저장해 둔 실제 분봉으로 돌려도 "offline" 이다. 파일 모두에 합성 표시가 있을 때만 합성이라고 적고,
+        아니면 그림 화면에 공유하지 말라는 문구를 붙인다."""
+        code, text = self.call("2026-10-28 10:15:30")
+        self.assertEqual(code, 0, text)
+        self.assertIs(read("trader-kr/today.json")["synthetic"], True)
+        self.assertIs(read("trader-kr/today/SYN001/timemachine.json")["synthetic"], True)
+        self.assertIn(htmlreport.NOTE_SYNTH, self.page())
+        for name in os.listdir("bars"):          # 같은 숫자, 합성 표시만 없는 파일 = 저장해 둔 실제 분봉과 같은 꼴
+            doc = read(os.path.join("bars", name))
+            doc.pop("source")
+            krx.write_json(os.path.join("bars", name), doc)
+        code, text = self.call("2026-10-28 10:15:30")
+        self.assertEqual(code, 0, text)
+        summary = read("trader-kr/today.json")
+        self.assertEqual(summary["source"], "offline")
+        self.assertIs(summary["synthetic"], False)
+        self.assertIs(read("trader-kr/today/SYN001/timemachine.json")["synthetic"], False)
+        page = self.page()
+        self.assertIn(htmlreport.NOTE_SAVED, page)
+        self.assertNotIn(htmlreport.NOTE_SYNTH, page)
+        self.assertNotIn("| 합성 자료", page)
+
+    def test_offline_synthetic_fails_closed(self):
+        self.assertTrue(kbars.offline_synthetic("bars"))
+        self.assertTrue(kbars.offline_synthetic(os.path.join("bars", "SYN001.json")))
+        doc = read(os.path.join("bars", "SYN003.json"))
+        doc["source"] = "toss"
+        krx.write_json(os.path.join("bars", "SYN003.json"), doc)
+        self.assertFalse(kbars.offline_synthetic("bars"))           # 하나라도 아니면
+        self.assertFalse(kbars.offline_synthetic(os.path.join("bars", "SYN003.json")))
+        os.makedirs("empty")
+        self.assertFalse(kbars.offline_synthetic("empty"))          # 파일이 없으면
+        self.assertFalse(kbars.offline_synthetic("no-such-folder"))
+        self.assertFalse(kbars.offline_synthetic(None))
+        os.makedirs("broken")
+        with open(os.path.join("broken", "SYN001.json"), "w", encoding="utf-8") as fh:
+            fh.write("{")
+        self.assertFalse(kbars.offline_synthetic("broken"))         # 못 읽으면
+        self.assertTrue(kbars.load_offline("bars", "SYN001").get("synthetic"))
+        self.assertNotIn("synthetic", kbars.load_offline("bars", "SYN003"))
 
     def test_entry_window_plans_the_signal_and_passes(self):
         code, text = self.call("2026-10-28 10:15:30")

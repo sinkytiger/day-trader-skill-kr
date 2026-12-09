@@ -352,7 +352,9 @@ def run(a, show):
     status_doc = krx.read_json(a.status, "종목 상태 파일") if a.status else None
     log = Log()
     summary = {"created_by": "trader-kr-today", "now": now_text, "phase": ph, "candidates": [],
-               "source": "offline" if a.offline else "toss"}
+               "source": "offline" if a.offline else "toss",
+               # 저장된 파일이 모두 합성 자료라고 적혀 있을 때만 합성. 아니면 그림 화면에 공유하지 말라는 문구가 붙는다
+               "synthetic": bool(a.offline) and kbars.offline_synthetic(a.offline)}
     lines = []
 
     if ph == "closed":

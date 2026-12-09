@@ -86,7 +86,8 @@ git clone https://github.com/sinkytiger/day-trader-skill-kr.git && cd day-trader
 쓴다 (판정 문장은 파일 그대로 한국어). 실제 시세로 "오늘 장 봐 줘" 를 하면 `trader-kr/today/report.html` 이 같은 모양으로
 생기고, 본인 일지는 `python krcommon/htmlreport.py journal` 이 `trader-kr/journal.html` 로 그린다. 실험실 결과와 잠근 규칙
 (미래 검증) 은 `python krcommon/htmlreport.py lab` 이 `trader-kr/lab.html` 로 그린다: 잠근 뒤 거래마다 더한 R, 판정까지 남은
-건수, 판정 기준인 95% 구간. 모두 본인 자료가 들어 있으니 본인만 보고 공유하거나 게시하지 않는다.
+건수, 판정 기준인 95% 구간. 모두 본인 자료가 들어 있으니 본인만 보고 공유하거나 게시하지 않는다. 저장된 파일로 돌린
+"오늘 장" 화면도 파일마다 합성 자료라는 표시 (`"source": "synthetic"`) 가 없으면 실제 시세로 보고 공유하지 말라는 문구를 붙인다.
 
 [![데모가 쓴 그림 화면의 윗부분: 남은 장 재생 가격 띠와 먼저 닿은 쪽 막대 (합성 자료)](docs/report.ko.png)](https://sinkytiger.github.io/day-trader-skill-kr/)
 
