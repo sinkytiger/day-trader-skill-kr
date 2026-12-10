@@ -28,6 +28,8 @@ sys.path.insert(0, ROOT)
 from krcommon import htmlreport, krx, liquidity, synth  # noqa: E402
 
 MARK = ".trader-kr-demo"
+FORWARD = "demo"                 # 8단계에서 잠그는 미래 검증 이름 (trader-kr/forward/demo.lock.json)
+LAB_NOW = "2026-10-29 08:00"     # 실험실과 미래 검증을 돌리는 시각: 계획일 다음 날 아침
 DAY = synth.PLAN_DAY.isoformat()
 SIGNAL = DAY + " 10:15:05"
 NOW = DAY + " 10:15:30"          # 신호 25초 뒤에 계획하고 사는 것으로 본다
@@ -160,7 +162,8 @@ def read(folder, name):
 EN_INTRO = ("Offline demo on three synthetic stocks (made-up prices, not market data). No network, no API keys. "
             "Each step runs the script Claude runs for that skill. The scripts print Korean; the EN lines "
             "summarize each step from the files it wrote.")
-EN_OUTRO = ("All eight steps and the one-card view ran. trader-kr/report.en.html shows the same results as charts. "
+EN_OUTRO = ("All eight steps and the one-card view ran. trader-kr/report.en.html shows the same results as charts, "
+            "trader-kr/lab.en.html the lab and the forward test. "
             "No order was sent. Orders exist only in /trader-kr-broker: "
             "a Korea Investment & Securities paper account, after a risk-check PASS, your \"yes\" in chat and a "
             "tool approval.")
@@ -182,7 +185,8 @@ def en_wrap(text, width=100):
 
 
 def en_summary(folder, key):
-    """한 단계의 영어 요약 (문장 하나). key 는 scanner, entry, exit, timemachine, budget, risk, journal, lab, today."""
+    """한 단계의 영어 요약 (문장 하나). key 는 scanner, entry, exit, timemachine, budget, risk, journal, lab, forward,
+    today."""
     if key == "scanner":
         w = read(folder, "watchlist.json")
         hits = w["hits"]
@@ -267,6 +271,20 @@ def en_summary(folder, key):
                      "Holm correction: %d." % (pos, L["rules"], sig))
         if pos == 0 and sig == 0:
             text += " The prices are a seeded random walk, so this is the right answer: nothing is left after costs."
+        return text
+    if key == "forward":
+        F = read(folder, os.path.join("forward", FORWARD + ".json"))
+        rule = htmlreport.rule_text(read(folder, os.path.join("forward", FORWARD + ".lock.json"))["variant"])
+        st, j = F["stats"], F["stats"].get("judged")
+        span = ("%s to %s" % tuple(F["dates"])) if F.get("dates") else "none yet"
+        text = ("Forward test: round 1 of the lab picked %s from data up to %s. The demo locks that rule the same "
+                "evening and applies it only to later sessions (%s): %d trades." % (rule, F["after"], span, st["trades"]))
+        if j:
+            text += (" The verdict uses the first %d trades only (fixed at the lock): average R after costs %+.3f, "
+                     "95%% CI %+.3f to %+.3f, so it %s." % (j["trades"], j["avg_R_net"], j["ci"][0], j["ci"][1],
+                                                           "passed" if F["verdict"] == "PASS" else "did not pass"))
+        else:
+            text += " The verdict waits until %d trades are in (the count was fixed at the lock)." % F["judge_trades"]
         return text
     if key == "today":
         T = read(folder, "today.json")
@@ -414,8 +432,21 @@ def demo(folder, replays, show, en=False):
     step(8, "전략 검증 실험실: 48개 규칙을 앞에서 고르고 뒤에서 확인", "trader-kr-lab")
     run(folder, "trader-kr-lab/lab.py", ["run", "--symbols", "SYN001,SYN002", "--offline", "bars", "--sessions", "62",
                                          "--train", "30", "--test", "10", "--min-trades", "10",
-                                         "--now", "2026-10-29 08:00", "--write"], show)
+                                         "--now", LAB_NOW, "--write"], show)
     gloss("lab")
+    # 미래 검증: 결과를 보고 고르지 않도록, 1회차가 학습 기간 끝까지 고른 규칙을 그날 장 마감 뒤 잠근다
+    lab = read(folder, "lab.json")
+    fold = next((f for f in lab["folds"] if f.get("rule")), None)
+    if fold is None:
+        raise DemoError("실험실이 규칙을 하나도 고르지 않아 미래 검증을 잠그지 못했습니다")
+    show("(미래 검증: 1회차가 %s 까지의 자료로 고른 규칙을 그날 16:00 에 잠갔다고 치고, 그 뒤 거래일에만 같은 규칙을 "
+         "적용합니다. 데모는 시각을 정해 돌립니다. 판정은 처음 30건으로 한 번만 합니다.)" % fold["train"][1])
+    run(folder, "trader-kr-lab/lab.py", ["forward", "lock", "--rule", fold["rule"], "--symbols", ",".join(lab["symbols"]),
+                                         "--name", FORWARD, "--judge-trades", "30",
+                                         "--now", fold["train"][1] + " 16:00"], show)
+    run(folder, "trader-kr-lab/lab.py", ["forward", "update", "--name", FORWARD, "--offline", "bars",
+                                         "--now", LAB_NOW], show)
+    gloss("forward")
 
     show("")
     show("== 한 번에: 같은 자료, 10:15:30 에 \"오늘 장 봐 줘\" (/trader-kr-today) ==")
@@ -425,13 +456,17 @@ def demo(folder, replays, show, en=False):
 
     example_journal(folder)
     html_path = htmlreport.write(os.path.join(folder, "trader-kr", "report.html"), htmlreport.demo_page(folder))
+    lab_path = htmlreport.write(os.path.join(folder, "trader-kr", "lab.html"), htmlreport.demo_lab_page(folder))
     if en:                                  # 영어판 위치는 EN_OUTRO 가 말한다
         htmlreport.write(os.path.join(folder, "trader-kr", "report.en.html"),
                          htmlreport.english(htmlreport.demo_page, folder))
+        htmlreport.write(os.path.join(folder, "trader-kr", "lab.en.html"),
+                         htmlreport.english(htmlreport.demo_lab_page, folder))
 
     show("")
     show("8단계와 한 번에 보기를 모두 돌렸습니다. 만든 파일: %s" % os.path.join(os.path.abspath(folder), "trader-kr"))
     show("그림으로 보기: %s (브라우저로 여세요)" % os.path.abspath(html_path))
+    show("실험실·미래 검증 그림: %s" % os.path.abspath(lab_path))
     show("주문은 보내지 않았습니다. 주문은 /trader-kr-broker 가 한국투자증권 모의투자 계좌로만, 세 겹 승인 뒤에 냅니다.")
     show("실제 시세로 돌리려면: python krcommon/keys.py toss, python krcommon/doctor.py 뒤에 Claude 에게 스킬을 부탁합니다.")
     if en:

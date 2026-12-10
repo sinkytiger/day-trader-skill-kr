@@ -32,7 +32,7 @@ MONO_FONTS = ["C:/Windows/Fonts/consola.ttf", "/System/Library/Fonts/Menlo.ttc",
 HANGUL_FONTS = [os.path.join(ROOT, "posts", "fonts", "NotoSansKR-Regular.ttf"), "C:/Windows/Fonts/malgun.ttf",
                 "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/System/Library/Fonts/AppleSDGothicNeo.ttc"]
 
-# 장면마다 보일 줄 (정규식, 출력 순서대로). 장면 키: 단계 번호 1~8 과 today.
+# 장면마다 보일 줄 (정규식, 출력 순서대로). 장면 키: 단계 번호 1~8, 8f (8단계 끝의 미래 검증), today.
 PICK = {
     1: [r"^\$ ", r"종목이 .* 끝났습니다", r"^  \d\d:\d\d  SYN001"],
     2: [r"^\$ ", r"^신호 ", r"^들어간다면"],
@@ -42,6 +42,8 @@ PICK = {
     6: [r"^\$ ", r"^(PASS|BLOCK)  #1", r"^          진입 ", r"^          손절 때 손실", r"^\d+건 통과"],
     7: [r"^\$ python trader-kr-journal/journal.py close", r"^청산했습니다", r"^  늦은 진입", r"^  손절 어김"],
     8: [r"^\$ ", r"^2\. 워크포워드", r"^   20\d\d-.*고름", r"^   20\d\d-.*고름", r"^고른 규칙의 시험 기간 성적"],
+    "8f": [r"^\(미래 검증: ", r"^\$ python trader-kr-lab/lab.py forward lock", r"^  20\d\d-.* 에 잠금\. ",
+           r"^\$ python trader-kr-lab/lab.py forward update", r"^거래 \d+건, 비용 뺀 평균 R", r"^판정: "],
     "today": [r"^\$ ", r"^오늘 장: ", r"^스캔: ", r"^신호가 가까운", r"^1\. (PASS|BLOCK) ", r"^   손절 .* 정리",
               r"^   \d+주 = ", r"^   호가: ", r"^   재생 ", r"^통과 \d+", r"^주문은 내지 않았습니다"],
 }
@@ -56,6 +58,8 @@ CAPTIONS = {
     6: ("6/8 위험 점검: PASS 아니면 BLOCK", "6/8 Risk check: PASS or BLOCK"),
     7: ("7/8 거래 일지: 계획을 지켰나", "7/8 Journal: did the trade follow the plan?"),
     8: ("8/8 실험실: 비용을 내고 남는 규칙이 없으면 없다고 말한다", "8/8 Strategy lab: if no rule beats costs, it says so"),
+    "8f": ("8/8 미래 검증: 규칙 하나를 잠그고 그 뒤 거래일에만 적용, 판정 건수도 미리 정함",
+           "8/8 Forward test: one rule locked, scored only on later sessions, verdict count fixed in advance"),
     "today": ("한 번에: \"오늘 장 봐 줘\" 한마디. 주문은 내지 않는다",
               "One card for \"오늘 장 봐 줘\" (how does the market look today?). No order sent"),
 }
@@ -81,7 +85,7 @@ def run_demo(en):
 
 
 def split_steps(text):
-    """{1..8, 'today'}: (머리줄, 본문 줄들, 영어 줄들)."""
+    """{1..8, '8f', 'today'}: (머리줄, 본문 줄들, 영어 줄들). 8단계는 '(미래 검증:' 줄부터 8f 로 나눈다."""
     out, key, head, body = {}, None, None, []
     lines = text.splitlines()
 
@@ -102,6 +106,9 @@ def split_steps(text):
         if m or x.startswith("== 한 번에"):
             close()
             key, head, body = (int(m.group(1)) if m else "today"), x, []
+        elif key == 8 and x.startswith("(미래 검증:"):
+            close()
+            key, body = "8f", [x]                     # 머리줄은 8단계 그대로
         elif key is not None:
             if x.startswith("8단계와 한 번에 보기를 모두 돌렸습니다"):
                 close()
@@ -109,7 +116,7 @@ def split_steps(text):
                 continue
             body.append(x)
     close()
-    if sorted(k for k in out if k != "today") != list(range(1, 9)) or "today" not in out:
+    if sorted(k for k in out if isinstance(k, int)) != list(range(1, 9)) or "8f" not in out or "today" not in out:
         raise GifError("데모 출력에서 단계를 다 찾지 못했습니다: %s" % sorted(map(str, out)))
     if "10,000번" not in out[4][0]:
         raise GifError("4단계 머리줄에 10,000번이 없습니다 (캡션과 다름): %s" % out[4][0])
@@ -251,13 +258,14 @@ def build(text, lang, term, en):
     first = text.splitlines()[0]
     add([cmd, first] + intro_en, cap, 2600 if en else 1600)
 
-    for key in list(range(1, 9)) + ["today"]:
+    for key in list(range(1, 9)) + ["8f", "today"]:
         head, body, en_lines = steps[key]
         chosen = pick(key, body)
         cap = CAPTIONS[key][li]
-        add([head], cap, 300)
+        if key != "8f":                       # 8f 는 8단계 머리줄을 이어 쓴다
+            add([head], cap, 300)
         shown = [head] + chosen + ([""] + en_lines if en and en_lines else [])
-        hold = {8: 4500, "today": 6000}.get(key, 2700 if en else 1600)
+        hold = {8: 4500, "8f": 4500, "today": 6000}.get(key, 2700 if en else 1600)
         add(shown, cap, hold)
     return frames, last
 

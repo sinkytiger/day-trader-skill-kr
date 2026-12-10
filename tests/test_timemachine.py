@@ -120,6 +120,57 @@ class Run(unittest.TestCase):
         self.assertTrue(any(x.endswith("target") for x in art))
 
 
+class SameBar(unittest.TestCase):
+    """지난 거래일 재적용: 한 5분봉에서 손절과 목표가 다 닿으면 1분봉으로 먼저 닿은 쪽을 가린다."""
+    RULE = {"setup": "orb", "or_minutes": 15, "stop_rule": "or_mid", "target_r": 2.0}
+
+    def day(self):
+        # 시가 범위 29,900 ~ 30,300 (봉 0~2), 봉 3 이 30,450 에 끝나 돌파 -> 진입 30,450, 손절 30,100, 목표 31,150.
+        # 봉 4 하나가 30,050 ~ 31,200 으로 손절과 목표에 다 닿는다. 나머지는 30,450 에 멈춰 있다.
+        rows = [(30000, 30300, 29900, 30200), (30200, 30250, 30000, 30100), (30100, 30200, 30000, 30150),
+                (30150, 30450, 30150, 30450), (30450, 31200, 30050, 30450)]
+        rows += [(30450, 30450, 30450, 30450)] * (tm.SESSION_BARS - len(rows))
+        return [{"slot": i, "o": o, "h": h, "l": l, "c": c, "v": 1000} for i, (o, h, l, c) in enumerate(rows)]
+
+    def one(self, minutes):
+        sessions = [("2026-09-01", self.day())]
+        h = tm.history_replay(sessions, self.RULE, tm.SESSION_BARS - 1, 0.00015, 0.002, minutes)
+        self.assertEqual(h["triggered"], 1)
+        t = h["trades"][0]
+        self.assertEqual((t["entry"], t["stop"], t["target"]), (30450, 30100, 31150))
+        return h, t
+
+    def m1(self, *hl):
+        return {"2026-09-01": {4: [{"t": i, "o": 30450, "h": hi, "l": lo, "c": 30450, "v": 1}
+                                   for i, (hi, lo) in enumerate(hl)]}}
+
+    def test_target_first_in_the_minutes(self):
+        h, t = self.one(self.m1((31200, 30400), (30450, 30050)))
+        self.assertEqual((t["outcome"], t["same_bar"]), ("target", "target"))
+        self.assertEqual(t["R"], 2.0)
+        self.assertEqual(h["same_bar"], {"bars": 1, "target": 1, "stop": 0, "unresolved": 0, "minutes": True})
+
+    def test_stop_first_in_the_minutes(self):
+        h, t = self.one(self.m1((30450, 30050), (31200, 30400)))
+        self.assertEqual((t["outcome"], t["same_bar"], t["R"]), ("stop", "stop", -1.0))
+        self.assertEqual(h["same_bar"]["stop"], 1)
+
+    def test_both_in_one_minute_or_no_minutes_counts_as_stop(self):
+        for minutes in (self.m1((31200, 30050)), {}, None):
+            h, t = self.one(minutes)
+            self.assertEqual((t["outcome"], t["same_bar"]), ("stop", "unresolved"), minutes)
+            self.assertEqual(h["same_bar"]["unresolved"], 1)
+
+    def test_minute_slots_match_the_five_minute_slots(self):
+        chart = synth.make_history()
+        five = tm.day_slots(chart)["2026-10-27"]
+        ones = tm.minute_slots(chart)["2026-10-27"]
+        for k, b in five.items():
+            g = ones[k]
+            self.assertEqual(len(g), 5)
+            self.assertEqual((max(x["h"] for x in g), min(x["l"] for x in g), g[-1]["c"]), (b["h"], b["l"], b["c"]))
+
+
 class Command(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

@@ -30,8 +30,9 @@
   5. --until 가격의 중앙값과 5~95 백분위. 부채꼴 그림은 같은 시드로 2,000개 경로를
      한 번 더 돌린다. 히스토그램은 1~99 백분위 사이 24칸.
   6. 과거: 계획의 규칙 (같은 시가 범위 길이, 손절 규칙, 목표 R 의 시가 범위 돌파)을
-     지난 온전한 거래일마다 다시 적용. 범위를 넘어 처음 끝난 봉 종가가 진입,
-     같은 손절 먼저 규칙.
+     지난 온전한 거래일마다 다시 적용. 범위를 넘어 처음 끝난 봉 종가가 진입.
+     한 5분봉에서 손절과 목표가 다 닿으면 그 안의 1분봉으로 먼저 닿은 쪽을 가린다.
+     1분봉 하나에서도 둘 다 닿았거나 1분봉이 없으면 손절로 센다 (보수적). 가린 건수를 남긴다.
 
 원본에 없는 보조 결과 두 가지 (판정은 원본 방식으로만 낸다):
   - 30분 묶음 재생 (--block 6): 봉을 하나씩 따로 고르지 않고, 같은 거래일의 연속 봉 6개씩
@@ -337,7 +338,36 @@ def rule_stop(rule, oh, ol, entry):
     return krx.floor_tick(entry * (1 - rule["stop_pct"] / 100.0))
 
 
-def history_replay(sessions, rule, last, commission_rate=0.0, sell_tax_rate=0.0):
+def minute_slots(chart):
+    """{날짜 문자열: {5분봉 자리: [1분봉]}}: 같은 5분봉 안에서 무엇이 먼저 닿았는지 가릴 때 쓴다.
+    자리 번호는 day_slots 와 같다 (기본 장 시간, 개장부터 STEP 초 단위)."""
+    out = {}
+    for day, bs in kbars.split_days(chart["bars"]).items():
+        s = krx.Session(day)
+        open_ts, auction_ts = krx.ts_of(s.open_dt), krx.ts_of(s.auction_dt)
+        g = {}
+        for b in bs:
+            if open_ts <= b["t"] < auction_ts:
+                g.setdefault((b["t"] - open_ts) // STEP, []).append(b)
+        out[day.isoformat()] = {k: sorted(v, key=lambda x: x["t"]) for k, v in g.items()}
+    return out
+
+
+def first_touch(minutes, stop, target):
+    """1분봉을 시간 순으로 보며 먼저 닿은 쪽. 한 1분봉에서 둘 다 닿았거나 1분봉이 없으면 None (가리지 못함)."""
+    for b in minutes or []:
+        hs, ht = b["l"] <= stop, b["h"] >= target
+        if hs and ht:
+            return None
+        if hs:
+            return "stop"
+        if ht:
+            return "target"
+    return None
+
+
+def history_replay(sessions, rule, last, commission_rate=0.0, sell_tax_rate=0.0, minutes=None):
+    """minutes: minute_slots(chart). 주면 손절과 목표가 다 닿은 5분봉을 1분봉으로 가린다."""
     n = rule["or_minutes"] // 5
     trades = []
     for d, Dd in sessions:
@@ -351,20 +381,30 @@ def history_replay(sessions, rule, last, commission_rate=0.0, sell_tax_rate=0.0)
         if risk <= 0:
             continue
         t = krx.round_tick(e + rule["target_r"] * risk)
-        oc = None
+        oc, both = None, None
         for b in Dd[kk + 1:last + 1]:
-            if b["l"] <= s:
+            hs, ht = b["l"] <= s, b["h"] >= t
+            if hs and ht:
+                # 같은 5분봉에서 둘 다: 1분봉으로 가린다. 못 가리면 손절 (보수적)
+                both = first_touch(((minutes or {}).get(d) or {}).get(b["slot"]), s, t)
+                oc = both or "stop"
+                both = both or "unresolved"
+                break
+            if hs:
                 oc = "stop"
                 break
-            if b["h"] >= t:
+            if ht:
                 oc = "target"
                 break
         cl = Dd[last]["c"]
         exitp = t if oc == "target" else s if oc == "stop" else cl
         R = (t - e) / float(risk) if oc == "target" else -1.0 if oc == "stop" else (cl - e) / float(risk)
         Rn = (exitp - e - (e * commission_rate + exitp * (commission_rate + sell_tax_rate))) / float(risk)
-        trades.append({"date": d, "time": clock(OPEN_MIN + 5 * (kk + 1)), "entry": e, "stop": s, "target": t,
-                       "outcome": oc or "close", "R": round(R, 2), "R_net": round(Rn, 2)})
+        tr_ = {"date": d, "time": clock(OPEN_MIN + 5 * (kk + 1)), "entry": e, "stop": s, "target": t,
+               "outcome": oc or "close", "R": round(R, 2), "R_net": round(Rn, 2)}
+        if both:
+            tr_["same_bar"] = both          # target / stop: 1분봉으로 가림, unresolved: 못 가려 손절로 셈
+        trades.append(tr_)
     n_t = sum(1 for x in trades if x["outcome"] == "target")
     n_s = sum(1 for x in trades if x["outcome"] == "stop")
     return {
@@ -378,6 +418,11 @@ def history_replay(sessions, rule, last, commission_rate=0.0, sell_tax_rate=0.0)
         "break_even_share": round(1.0 / (1.0 + rule["target_r"]), 4),
         "avg_R_ci": bootstrap_mean([x["R"] for x in trades]),
         "avg_R_net_ci": bootstrap_mean([x["R_net"] for x in trades]),
+        "same_bar": {"bars": sum(1 for x in trades if x.get("same_bar")),
+                     "target": sum(1 for x in trades if x.get("same_bar") == "target"),
+                     "stop": sum(1 for x in trades if x.get("same_bar") == "stop"),
+                     "unresolved": sum(1 for x in trades if x.get("same_bar") == "unresolved"),
+                     "minutes": minutes is not None},
         "rule": rule, "trades": trades,
     }
 
@@ -611,7 +656,7 @@ def time_machine(chart, plan, now_kst, replays=10000, seed=19, window=2, until=N
     plan_out = {kk: v for kk, v in plan.items() if v is not None}
     if rule:
         plan_out["stop_rule"] = rule["stop_rule"]
-        history = history_replay(hist_sessions, rule, last, cr, tr)
+        history = history_replay(hist_sessions, rule, last, cr, tr, minute_slots(chart))
     else:
         history = {"sessions": len(hist_sessions), "triggered": 0, "rule": None, "trades": [],
                    "note": "건너뜀: 과거 재적용은 시가 범위 돌파(orb)만 압니다. 이 계획은 %r 셋업입니다" % plan["setup"]}
@@ -703,6 +748,10 @@ def report(doc):
             if h.get("avg_R_ci"):
                 lines.append("      평균 R 95%% 구간 %+.3f ~ %+.3f, 비용 뺀 평균 R 95%% 구간 %+.3f ~ %+.3f (부트스트랩)."
                              % (h["avg_R_ci"][0], h["avg_R_ci"][1], h["avg_R_net_ci"][0], h["avg_R_net_ci"][1]))
+            sb = h.get("same_bar") or {}
+            if sb.get("bars"):
+                lines.append("      한 5분봉에서 손절과 목표가 다 닿은 거래 %d건: 1분봉으로 목표 %d, 손절 %d, 못 가려 손절로 센 것 %d."
+                             % (sb["bars"], sb["target"], sb["stop"], sb["unresolved"]))
         else:
             lines.append("과거: 같은 규칙은 그 %d 거래일 동안 한 번도 신호가 나지 않았습니다." % h["sessions"])
     else:

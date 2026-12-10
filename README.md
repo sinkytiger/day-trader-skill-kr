@@ -24,7 +24,7 @@ git clone https://github.com/sinkytiger/day-trader-skill-kr.git && cd day-trader
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/sinkytiger/day-trader-skill-kr?quickstart=1)
 
 **설치 없이 결과 화면만 보기.** 데모가 만든 그림 화면을 [sinkytiger.github.io/day-trader-skill-kr](https://sinkytiger.github.io/day-trader-skill-kr/) 에서 바로 볼 수
-있다. 합성 종목 3개로 만든 화면이고, main 에 커밋이 올라올 때마다 GitHub Actions 가 다시 만든다.
+있다 (8단계 결과, 오늘 장 한 번에 보기, 실험실·미래 검증 세 쪽). 합성 종목 3개로 만든 화면이고, main 에 커밋이 올라올 때마다 GitHub Actions 가 다시 만든다.
 영어판은 [/en/](https://sinkytiger.github.io/day-trader-skill-kr/en/) 에 있다.
 
 **Claude Code 에 설치.**
@@ -66,7 +66,7 @@ git clone https://github.com/sinkytiger/day-trader-skill-kr.git && cd day-trader
 주문은 내지 않았습니다. 모의투자로 넣으려면 /trader-kr-broker (후보마다 yes), 직접 샀다면 가격·시각·수량을 알려 주면 일지에 적습니다.
 ```
 
-데모 8단계의 마지막인 실험실은 같은 합성 자료에서 48가지 규칙을 앞에서 고르고 뒤에서 확인한다. 합성 자료는 시드를
+데모 8단계의 마지막인 실험실은 같은 합성 자료 (평일에서 2026년 휴장일을 뺀 62 거래일) 에서 48가지 규칙을 앞에서 고르고 뒤에서 확인한다. 합성 자료는 시드를
 고정한 무작위 걸음이라 남는 규칙이 없어야 맞고, 실험실도 그렇게 말한다.
 
 ```text
@@ -75,16 +75,26 @@ git clone https://github.com/sinkytiger/day-trader-skill-kr.git && cd day-trader
 전 기간 48개 규칙 중 비용 뺀 평균 R 이 양수인 것 0개, 홀름 보정 뒤 유의한 것 0개.
 ```
 
+이어서 규칙 하나를 잠그고 그 뒤 거래일에만 적용한다 (미래 검증). 결과를 보고 고르지 않도록 데모는 1회차가
+2026-09-08 까지의 자료로 고른 규칙을 그날 16:00 에 잠갔다고 치고, 판정에 쓸 건수 (30건) 도 그때 정한다. 아직
+15건이라 판정하지 않는다.
+
+```text
+미래 검증: ORB15 중간손절 1R 비용필터 (잠금 demo, 2026-09-08 16:00 에 잠금, 2026-09-08 뒤 거래일만)
+거래 15건, 비용 뺀 평균 R -0.457 (95% 구간 -0.954 ~ +0.063), 승률 40%, 비용 전 평균 R -0.192.
+판정: 아직 (표본 부족): 거래 15건 / 판정에 필요한 30건. 이 건수 전에는 남는다고도 안 남는다고도 말할 수 없습니다.
+```
+
 같은 결과를 그림으로도 남긴다. 데모가 끝나면 `trader-kr-demo/trader-kr/report.html` 을 브라우저로 연다. 남은 장 재생의
 가격 띠 (마우스를 올리면 그 시각의 숫자가 뜬다), 같은 규칙을 지난 거래일에 다시 적용한 거래마다의 R 과 목표 비율 (95% 구간과
-본전선), 수량을 정한 한도, 위험 점검, 거래 일지, 실험실 그림 셋 (규칙별 점, 워크포워드마다 고를 때와 확인할 때의 성적,
+본전선. 한 5분봉에서 손절과 목표가 다 닿으면 그 안의 1분봉으로 먼저 닿은 쪽을 가린다), 수량을 정한 한도, 위험 점검, 거래 일지, 실험실 그림 셋 (규칙별 점, 워크포워드마다 고를 때와 확인할 때의 성적,
 규칙을 이루는 선택별 성적) 이 한 쪽에 있고, 가격 띠, 지난 거래, 한도 계산, 일지 거래, 워크포워드, 규칙별 성적은 표로도
-볼 수 있다. 점과 막대에 마우스를 올리거나 그림을
+볼 수 있다. 실험실과 잠근 규칙의 미래 검증 그림은 `trader-kr-demo/trader-kr/lab.html` 에 따로 있다. 점과 막대에 마우스를 올리거나 그림을
 골라 (Tab) 화살표 키를 누르면 숫자 상자가 뜨고, 컴퓨터가 어두운 화면이면 그림도 어둡게 바뀐다. 일지 추이 그림 (비용 뺀 R 누적, 주마다 어긴 거래, 비용이 가져간 돈) 은 거래가 여러 건이어야 의미가 있어서, 데모는
 타임머신이 같은 규칙을 지난 거래일에 다시 적용한 거래 49건으로 예시 일지 (`journal-example.jsonl`, 합성) 를 만들고 늦은
 진입 6건, 손절 어김 2건, 청산 시각 넘김 1건을 일부러 섞어 그린다. 판정 문장과 95% 구간은 각 스킬이 남긴 파일 값을 그대로
 쓰고, 화면은 그 값으로 합계, 건수, 비율, 선택별 평균과 그림 제목만 만든다.
-외부 글꼴이나 스크립트를 불러오지 않아 인터넷 없이도 열린다. `python krcommon/demo.py --en` 은 영어판 `report.en.html` 도
+외부 글꼴이나 스크립트를 불러오지 않아 인터넷 없이도 열린다. `python krcommon/demo.py --en` 은 영어판 `report.en.html`, `lab.en.html` 도
 쓴다 (판정 문장은 파일 그대로 한국어). 실제 시세로 "오늘 장 봐 줘" 를 하면 `trader-kr/today/report.html` 이 같은 모양으로
 생기고, 본인 일지는 `python krcommon/htmlreport.py journal` 이 `trader-kr/journal.html` 로 그린다. 실험실 결과와 잠근 규칙
 (미래 검증) 은 `python krcommon/htmlreport.py lab` 이 `trader-kr/lab.html` 로 그린다: 잠근 뒤 거래마다 더한 R, 판정까지 남은
@@ -106,7 +116,7 @@ git clone https://github.com/sinkytiger/day-trader-skill-kr.git && cd day-trader
 | `/trader-kr-exit` | 청산 계획 | 사기 전에 손절가와 목표가를 호가 단위로 정하고 비용 뺀 손익비를 보여 준다 |
 | `/trader-kr-alerts` | 가격 알림 | 계획의 손절가, 목표가, 정리 시각 알림을 한 번에 만들고, 지정한 가격, 기준가 대비 % 움직임, 시각, 개장을 한 번씩 알린다. 장 시간은 토스증권 장 운영 정보, 시세는 토스증권 현재가. 알림은 정보이고 주문은 `/trader-kr-broker` 만 낸다 |
 | `/trader-kr-notes` | 시장 노트 자료 | 24개 나라 ETF·원자재·국내 ETF 비교, 미국 관심 종목 주간 점검(SEC 새 공시, 최근 4개 분기 PER), 공부용 회사 20곳의 5년 재무제표(미국 SEC, 국내 DART, 네이버 실적과 대조), 공유용 공부 노트와 주식 기초편 예시 숫자를 JSON 으로 만들고 텔레그램으로 나에게 보낸다. 하나라도 못 읽으면 지난 숫자를 두고 멈춘다. 사라·팔라는 말은 하지 않는다 |
-| `/trader-kr-timemachine` | 타임머신 | 지난 60 거래일 5분봉으로 남은 장을 10,000번 재생하고 같은 규칙을 지난 거래일에 다시 적용한다 |
+| `/trader-kr-timemachine` | 타임머신 | 지난 60 거래일 5분봉으로 남은 장을 10,000번 재생하고 같은 규칙을 지난 거래일에 다시 적용한다. 한 5분봉에서 손절과 목표가 다 닿으면 1분봉으로 먼저 닿은 쪽을 가린다 |
 | `/trader-kr-budget` | 수량 계산 | 수수료와 매도 거래세까지 넣은 최대 손실에 맞춰 몇 주 살지 정한다 |
 | `/trader-kr-risk` | 위험 점검 | 투자경고·VI·거래정지 종목, 시간 밖 진입, 한도 초과, 비용에 비해 작은 위험을 PASS / BLOCK 으로 가른다 |
 | `/trader-kr-broker` | 주문 실행 | 한국투자증권 모의투자로만 낸다. 사는 주문은 위험 점검 PASS, 채팅의 "네", 도구 승인 카드를 모두 지나야 한다. 체결되면 목표가 지정가를 걸고, watch 가 손절가와 청산 시각을 지킨다 |
@@ -158,7 +168,7 @@ python krcommon/demo.py --en     # 단계마다 영어 요약 줄을 붙여서 (
 ```
 
 합성 종목 3개(실제 시세 아님)로 8단계를 차례로 돌리고, 끝에 같은 자료로 `/trader-kr-today` 한 번에 보기를 보여 준다. 각 스킬이 쓰는 스크립트를 오프라인 옵션으로 그대로 부르고,
-돌린 명령과 출력을 단계마다 보여 준다. 몇 초면 끝나고, 결과 파일과 그림 화면 `report.html` 은 `trader-kr-demo/trader-kr/` 에
+돌린 명령과 출력을 단계마다 보여 준다. 몇 초면 끝나고, 결과 파일과 그림 화면 `report.html`, `lab.html` 은 `trader-kr-demo/trader-kr/` 에
 남는다. Codespaces 에서는 그 파일을 열고 편집기 오른쪽 위의 Show Preview 단추를 누른다 (Live Preview 확장이 함께 깔린다). 네트워크를
 쓰지 않고 실제 키도 읽지 않는다: 스크립트의 홈 폴더를 데모 폴더로 바꾸고 키 환경변수를 지운 채 돌린다. 플러그인으로
 설치했다면 Claude 에게 "데모 돌려 줘" 라고 하면 된다.

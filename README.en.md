@@ -31,7 +31,7 @@ Or try it in the browser with nothing installed: the button opens a GitHub Codes
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/sinkytiger/day-trader-skill-kr?quickstart=1)
 
 **Or just look at the results.** [sinkytiger.github.io/day-trader-skill-kr](https://sinkytiger.github.io/day-trader-skill-kr/) shows the demo's chart pages
-(synthetic data); the English version is at [/en/](https://sinkytiger.github.io/day-trader-skill-kr/en/). GitHub Actions
+(synthetic data): the eight steps, the one-card view, and the lab with a forward test; the English version is at [/en/](https://sinkytiger.github.io/day-trader-skill-kr/en/). GitHub Actions
 rebuilds them on every push to main.
 
 **Install in Claude Code.**
@@ -52,7 +52,8 @@ sixteen rules ship in `/trader-kr-invest`, so you can rerun each one against tha
 
 ## What the demo prints
 
-These are the nine step summaries (the `EN:` lines) of one `python krcommon/demo.py --en` run, copied as printed.
+These are the step summaries (the `EN:` lines) of one `python krcommon/demo.py --en` run, copied as printed: one per
+step, one for the forward test at the end of step 8 and one for the one-card view.
 In the terminal each one follows the Korean output of its step; the GIF above shows both.
 
 ```text
@@ -93,24 +94,31 @@ EN: Strategy lab: 48 opening-range rules on 2 stocks and 62 sessions. Each round
     costs: 0 of 48; significant after the Holm correction: 0. The prices are a seeded random walk,
     so this is the right answer: nothing is left after costs.
 
+EN: Forward test: round 1 of the lab picked ORB15 mid-stop 1R cost-filter from data up to
+    2026-09-08. The demo locks that rule the same evening and applies it only to later sessions
+    (2026-09-09 to 2026-10-28): 15 trades. The verdict waits until 30 trades are in (the count was
+    fixed at the lock).
+
 EN: One card: the same data at 10:15, as when you ask Claude "오늘 장 봐 줘" (how does the market look
     today?). 1 candidate. SYN001 PASS: 119 shares, stop 30,100 / target 31,150, out by 15:15; of the
     replays that touched either side, 28% hit the target first (break-even 33%). No order was sent.
 ```
 
-The synthetic data is a seeded random walk, so the numbers mean nothing about any real stock. They are there to show
+The synthetic data is a seeded random walk on weekdays minus the 2026 KRX holidays, so the numbers mean nothing
+about any real stock. They are there to show
 what each step checks. The GIF is drawn from this same run by `docs/make_demo_gif.py`, which needs Pillow; the skills
 and the demo do not.
 
 The demo also writes `trader-kr-demo/trader-kr/report.html`, and with `--en` an English copy, `report.en.html`: the
 same results as one page of charts. It shows the price band of the replays (hover to see the numbers at
 each time), the R of each trade when the same rule is applied to past sessions and its target share (95% CI against
-break-even), the limit that set the share count, the risk check, the journal and three lab charts (one dot per rule;
+break-even; when one 5-minute bar touches both the stop and the target, its 1-minute bars decide which came first), the limit that set the share count, the risk check, the journal and three lab charts (one dot per rule;
 train against test score for each walk-forward round; score by each setting that makes up a rule). Journal trends
 (cumulative R after costs, rule breaks per week, what the costs took) need many trades, so the demo builds a
 synthetic example journal from the 49 trades the time machine got by applying the same rule to past sessions, with
 six late entries, two ignored stops and one missed flat-by time mixed in on purpose. The price band, past trades,
-limits, journal trades, walk-forward rounds and rule scores also have table views.
+limits, journal trades, walk-forward rounds and rule scores also have table views. The lab and the forward test of the
+locked rule are drawn separately to `trader-kr-demo/trader-kr/lab.html` (`lab.en.html` with `--en`).
 Hover a dot or bar, or tab to a chart and use the arrow keys, to see its numbers; if your computer is set to dark
 mode, the charts turn dark too.
 Verdict sentences and 95% CIs are copied from the files each skill wrote (so the verdicts stay in Korean); the page
@@ -138,7 +146,7 @@ and press Show Preview at the top right of the editor (the Live Preview extensio
 | `/trader-kr-exit` | Sets the stop and the target on the tick grid before you buy and shows reward:risk after costs |
 | `/trader-kr-alerts` | Stop, target and flat-by alerts from the plan in one go, plus price, % move from the base price, time and market-open alerts, each fired once. Toss market hours and prices. Alerts never place orders |
 | `/trader-kr-notes` | Weekly market-note data: ETFs for 24 countries, commodities and Korean ETFs; a US watchlist check (new SEC filings, P/E over the last four quarters); five years of statements for 20 study companies (SEC, DART, checked against Naver); pushed to your own Telegram. Keeps the previous numbers and stops if any source fails. No buy or sell calls |
-| `/trader-kr-timemachine` | Replays the rest of the day 10,000 times from the last 60 sessions' 5-minute bars, and applies the same rule to past sessions |
+| `/trader-kr-timemachine` | Replays the rest of the day 10,000 times from the last 60 sessions' 5-minute bars, and applies the same rule to past sessions (a 5-minute bar that touches both stop and target is settled with its 1-minute bars) |
 | `/trader-kr-budget` | How many shares to buy from your maximum loss, with commission and the sell tax counted |
 | `/trader-kr-risk` | PASS / BLOCK: exchange warnings, volatility interruptions, halts, entries outside the window, limit breaches, risk too small for the costs |
 | `/trader-kr-broker` | Paper orders on Korea Investment & Securities only. A buy needs a risk-check PASS, a "yes" in chat and a tool approval card. Rests a limit order at the target after the fill; `watch` guards the stop and the flat-by time |

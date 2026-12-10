@@ -44,15 +44,16 @@ class Demo(unittest.TestCase):
             return [b.split("```", 1)[0] for b in body.split("```text\n")[1:]]
 
         en = blocks("README.en.md", "## What the demo prints")[0]
-        ko_card, ko_lab = blocks("README.md", "## 이렇게 보인다")[:2]
+        ko_card, ko_lab, ko_forward = blocks("README.md", "## 이렇게 보인다")[:3]
+        self.assertIn("미래 검증: ", ko_forward)
         checked = 0
-        for block in (en, ko_card):
+        for block in (en, ko_card, ko_forward):
             for x in block.splitlines():
                 if x.strip():
                     self.assertIn(x.rstrip(), printed, x)
                     checked += 1
         self.assertGreater(checked, 40)
-        self.assertEqual(sum(1 for x in en.splitlines() if x.startswith("EN: ")), 9)
+        self.assertEqual(sum(1 for x in en.splitlines() if x.startswith("EN: ")), 10)
         # 실험실 판정은 한 줄을 README 에서 두 줄로 나눠 적었다
         self.assertIn(" ".join(ko_lab.split()), " ".join(text.split()))
 
@@ -65,7 +66,7 @@ class Demo(unittest.TestCase):
         en = [x for x in text.splitlines() if x.startswith("EN: ")]
         starts = ["Offline demo", "Scanner: 1 of 3", "Entry timer: signal at 10:15", "Exit plan, made before buying",
                   "Time machine:", "Position size: 119 shares", "Risk check: PASS", "Journal: bought at",
-                  "Strategy lab: 48", "One card:", "All eight steps"]
+                  "Strategy lab: 48", "Forward test: round 1", "One card:", "All eight steps"]
         self.assertEqual(len(en), len(starts), en)
         for line, start in zip(en, starts):
             self.assertTrue(line[4:].startswith(start), line)
@@ -109,6 +110,9 @@ class Demo(unittest.TestCase):
         self.assertNotIn("토스증권. 후보", text)
         for name in ("watchlist", "entry", "plan", "timemachine", "orders", "lab"):
             self.assertTrue(os.path.exists(os.path.join(self.dir, "trader-kr", name + ".json")), name)
+        for name in ("forward/demo.lock.json", "forward/demo.json", "report.html", "lab.html"):
+            self.assertTrue(os.path.exists(os.path.join(self.dir, "trader-kr", name)), name)
+        self.assertIn("판정: 아직 (표본 부족)", text)          # 잠근 규칙은 판정 건수 전이라 판정하지 않는다
         with open(os.path.join(self.dir, "trader-kr", "orders.json"), encoding="utf-8") as fh:
             self.assertIs(json.load(fh)["send_orders"], False)
 

@@ -212,6 +212,15 @@ class Forward(unittest.TestCase):
         self.assertTrue(all(t["date"] > "2026-10-20" for t in res["trades"]))
         self.assertTrue(os.path.exists(os.path.join("trader-kr", "forward", "t1.json")))
 
+    def test_result_says_synthetic_only_when_every_file_is_marked(self):
+        self.lock()
+        _, res, _ = self.update()
+        self.assertIs(res["synthetic"], True)              # synth.py 가 쓴 파일 둘 다 "source": "synthetic"
+        ch = self.charts["SYN002"]
+        self.save("SYN002", {k: v for k, v in ch.items() if k != "source"})   # 저장해 둔 실제 시세 파일처럼
+        _, res, _ = self.update()
+        self.assertIs(res["synthetic"], False)
+
     def test_trades_equal_the_lab_engine(self):
         self.lock()
         _, res, _ = self.update()

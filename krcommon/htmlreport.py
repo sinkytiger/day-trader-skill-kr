@@ -10,7 +10,7 @@
     python krcommon/htmlreport.py lab             # 실험실 결과와 잠근 규칙(미래 검증)을 trader-kr/lab.html 로
     python krcommon/htmlreport.py files ... --en  # 영어로 (today, files, journal, lab 모두. 판정 문장은 파일 그대로 한국어)
     python krcommon/htmlreport.py site --demo trader-kr-demo --out _site --repo https://github.com/OWNER/REPO
-                                                  # 데모 폴더로 공개용 쪽 (index.html, today.html, en/ 의 영어판 둘)
+                                                  # 데모 폴더로 공개용 쪽 (index.html, today.html, lab.html, en/ 의 영어판 셋)
 
 숫자는 각 스킬이 남긴 JSON 에서만 읽는다. 판정 문장과 95% 구간은 그 파일 값을 그대로 쓰고,
 화면은 그 값으로 합계·건수·비율·선택별 평균과 그림 제목만 만든다.
@@ -51,7 +51,7 @@ TODAY_OUT = "trader-kr/today/report.html"
 DEMO_MARK = ".trader-kr-demo"   # demo.py 가 자기가 만든 폴더에 남기는 표시 (demo.MARK 와 같다)
 SITE_INTRO = ("키 없는 데모가 GitHub Actions 에서 합성 종목 3개로 만든 화면입니다. 실제 시세가 아닙니다. "
               "같은 화면을 직접 만들려면 저장소를 받아 python krcommon/demo.py 를 돌리고 "
-              "trader-kr-demo/trader-kr/report.html 을 여세요.")
+              "trader-kr-demo/trader-kr/report.html (실험실·미래 검증은 lab.html) 을 여세요.")
 
 NOTE_SYNTH = "합성 자료 (키 없는 데모). 실제 시세가 아닙니다."
 NOTE_TOSS = ("토스증권 시세로 계산한 숫자가 들어 있습니다. 본인 매매 참고용이고, 이 화면을 공유하거나 게시하지 마세요 "
@@ -67,7 +67,7 @@ NOTE_ADVICE = "주문은 내지 않았습니다. 교육과 도구일 뿐 투자 
 # 영어판 (krcommon/htmlreport.py --en, 공개용 쪽의 en/)
 SITE_INTRO_EN = ("Made by the keyless demo in GitHub Actions on three synthetic stocks. Not market prices. To make this "
                  "page yourself, clone the repository, run python krcommon/demo.py --en and open "
-                 "trader-kr-demo/trader-kr/report.en.html. Verdict sentences are copied from the scripts' files, "
+                 "trader-kr-demo/trader-kr/report.en.html (lab.en.html for the lab and forward test). Verdict sentences are copied from the scripts' files, "
                  "so they stay in Korean.")
 NOTE_SYNTH_EN = "Synthetic data (keyless demo). Not market prices."
 NOTE_TOSS_EN = ("Contains numbers computed from Toss Securities prices. For your own trading only: do not share or "
@@ -569,6 +569,17 @@ def history_block(hist):
                "<span class='k bar hollow'></span>%s<span class='k dash'></span>%s</div>" % tuple(esc(x) for x in (
                    tr("목표", "target"), tr("손절", "stop"), tr("시간 청산", "flat-by exit"), "0R")))
     out.append("<div class='chart'>%s</div>" % history_svg(rows))
+    sb = hist.get("same_bar") or {}
+    if sb.get("minutes"):
+        # 타임머신이 같은 5분봉 안의 순서를 1분봉으로 가린 건수 (파일 값 그대로)
+        if sb.get("bars"):
+            line = tr("한 5분봉에서 손절과 목표가 다 닿은 거래 %d건: 1분봉으로 목표 %d, 손절 %d, 못 가려 손절로 센 것 %d.",
+                      "%d trades had one 5-minute bar touch both stop and target: by 1-minute bars %d target, %d stop, "
+                      "%d left unresolved and counted as stops.") % (sb["bars"], sb["target"], sb["stop"], sb["unresolved"])
+        else:
+            line = tr("한 5분봉에서 손절과 목표가 다 닿은 거래는 없었습니다 (있으면 1분봉으로 먼저 닿은 쪽을 가립니다).",
+                      "No trade had one 5-minute bar touch both stop and target (such bars are settled with 1-minute bars).")
+        out.append("<p class='note'>%s</p>" % esc(line))
     side = share_side(hist)
     if side:
         sh, (a, b), be = hist["target_share"], hist["target_share_ci"], hist["break_even_share"]
@@ -1266,8 +1277,9 @@ def forward_svg(res):
                  % (X(n), T, X(judge) - X(n), ph, GRID))
         left = tr("판정까지 %d건 남음", "%d to go") % (judge - n)
         if text_w(left, 12) + 12 < X(judge) - X(n):
-            # 끝 글자(지금 ...)가 위쪽에 있으면 아래쪽에 적는다
-            ly = T + ph - 10 if Y(cum[-1]) < T + ph / 2.0 else T + 18
+            # 위·가운데·아래 중 0R 선과 선 끝 점에서 가장 먼 자리 (글자 가운데 = 기준선 - 4)
+            ly = max((T + 18, T + ph / 2.0 + 4, T + ph - 10),
+                     key=lambda y: min(abs(y - 4 - Y(0)), abs(y - 4 - Y(cum[-1]))))
             s.append(t((X(n) + X(judge)) / 2.0, ly, left, 12, INK2, "middle"))
     if judge:
         s.append("<line x1='%.1f' x2='%.1f' y1='%d' y2='%d' stroke='%s' stroke-width='1.5' stroke-dasharray='4 4'/>"
@@ -1893,8 +1905,10 @@ def journal_page(journal="trader-kr/journal.jsonl", config="trader-kr/config.jso
     return page(tr("거래 일지", "Journal"), head_line, body + trend, [journal], tr(NOTE_OWN, NOTE_OWN_EN))
 
 
-def lab_page(lab="trader-kr/lab.json", forward_dir=os.path.join("trader-kr", "forward")):
-    """본인 실험실 한 쪽: 잠근 규칙(미래 검증)마다 그림, 그리고 lab.py run --write 의 결과."""
+def lab_page(lab="trader-kr/lab.json", forward_dir=os.path.join("trader-kr", "forward"), synthetic=False, nav=None,
+             intro=None, label_root=None):
+    """실험실 한 쪽: 잠근 규칙(미래 검증)마다 그림, 그리고 lab.py run --write 의 결과.
+    synthetic 은 데모 폴더 (합성 자료) 일 때만: 아니면 공유하지 말라는 문구를 붙인다."""
     lb = read_json(lab)
     fw = forward_files(forward_dir)
     if lb is None and not fw:
@@ -1925,12 +1939,24 @@ def lab_page(lab="trader-kr/lab.json", forward_dir=os.path.join("trader-kr", "fo
                                "No locked rules. Lock one with lab.py forward lock and forward-test charts appear here.")))
     stamps = [(r or {}).get("updated_at") for _, r, _ in fw] + [(lb or {}).get("dates", [None, None])[-1]]
     stamp = max([x for x in stamps if x] or ["-"])
-    head_line = "day-trader-skill-kr | %s | %s" % (tr("실험실·미래 검증", "lab and forward tests"), stamp)
-    sources = ([lab] if lb is not None else []) + [os.path.join(forward_dir, nm + ext).replace(os.sep, "/")
-                                                   for nm, res, _ in fw for ext in ((".lock.json", ".json") if res
-                                                                                    else (".lock.json",))]
+    head_line = "day-trader-skill-kr | %s | %s%s" % (tr("실험실·미래 검증", "lab and forward tests"), stamp,
+                                                    tr(" | 합성 자료", " | synthetic data") if synthetic else "")
+
+    def label(p):
+        if label_root:
+            p = os.path.relpath(p, label_root)
+        return p.replace(os.sep, "/")
+    sources = ([label(lab)] if lb is not None else []) + [label(os.path.join(forward_dir, nm + ext))
+                                                          for nm, res, _ in fw for ext in ((".lock.json", ".json") if res
+                                                                                           else (".lock.json",))]
     return page(tr("실험실·미래 검증", "Lab and forward tests"), head_line, "".join(body), sources,
-                tr(NOTE_TOSS, NOTE_TOSS_EN))
+                data_note(synthetic), nav, intro)
+
+
+def demo_lab_page(folder, nav=None, intro=None):
+    """demo.py 가 만든 폴더의 실험실과 미래 검증 (합성 자료)."""
+    k = lambda *p: os.path.join(folder, "trader-kr", *p)   # noqa: E731
+    return lab_page(k("lab.json"), k("forward"), synthetic=True, nav=nav, intro=intro, label_root=folder)
 
 
 def demo_page(folder, nav=None, intro=None):
@@ -1955,15 +1981,20 @@ def demo_only(folder):
         doc = read_json(p)
         if doc is not None and doc.get("synthetic") is not True:
             raise ReportError("합성 자료가 아닌 재생 파일이 있습니다: %s" % p)
+    for nm, res, _ in forward_files(os.path.join(folder, "trader-kr", "forward")):
+        if res is None or res.get("synthetic") is not True:
+            raise ReportError("합성 자료로 잰 결과가 아닌 미래 검증이 있습니다: %s" % nm)
     return summary
 
 
 def site(folder, out_dir, repo=None):
-    """데모 폴더로 공개용 쪽 넷을 쓴다: index.html (8단계 결과), today.html (오늘 장 한 번에 보기),
-    en/index.html, en/today.html (같은 쪽의 영어판)."""
+    """데모 폴더로 공개용 쪽 여섯을 쓴다: index.html (8단계 결과), today.html (오늘 장 한 번에 보기),
+    lab.html (실험실과 미래 검증), en/ 아래 같은 쪽의 영어판 셋."""
     summary = demo_only(folder)
-    ko = [("데모 8단계 결과", "index.html"), ("오늘 장 한 번에 보기", "today.html")] + ([("저장소", repo)] if repo else [])
-    en = [("Demo: the 8 steps", "index.html"), ("Today in one view", "today.html")] + ([("Repository", repo)] if repo else [])
+    ko = [("데모 8단계 결과", "index.html"), ("오늘 장 한 번에 보기", "today.html"),
+          ("실험실·미래 검증", "lab.html")] + ([("저장소", repo)] if repo else [])
+    en = [("Demo: the 8 steps", "index.html"), ("Today in one view", "today.html"),
+          ("Lab and forward tests", "lab.html")] + ([("Repository", repo)] if repo else [])
 
     def here(nav, i, other):
         return [(label, None if k == i else href) for k, (label, href) in enumerate(nav)] + [other]
@@ -1971,12 +2002,16 @@ def site(folder, out_dir, repo=None):
         write(os.path.join(out_dir, "index.html"),
               demo_page(folder, here(ko, 0, ("English", "en/index.html")), SITE_INTRO)),
         write(os.path.join(out_dir, "today.html"),
-              today_page(summary, None, folder, True, here(ko, 1, ("English", "en/today.html")), SITE_INTRO))]
+              today_page(summary, None, folder, True, here(ko, 1, ("English", "en/today.html")), SITE_INTRO)),
+        write(os.path.join(out_dir, "lab.html"),
+              demo_lab_page(folder, here(ko, 2, ("English", "en/lab.html")), SITE_INTRO))]
     with lang("en"):
         out.append(write(os.path.join(out_dir, "en", "index.html"),
                          demo_page(folder, here(en, 0, ("한국어", "../index.html")), SITE_INTRO_EN)))
         out.append(write(os.path.join(out_dir, "en", "today.html"),
                          today_page(summary, None, folder, True, here(en, 1, ("한국어", "../today.html")), SITE_INTRO_EN)))
+        out.append(write(os.path.join(out_dir, "en", "lab.html"),
+                         demo_lab_page(folder, here(en, 2, ("한국어", "../lab.html")), SITE_INTRO_EN)))
     return out
 
 
@@ -2023,7 +2058,7 @@ def main(argv=None):
     lb.add_argument("--open", action="store_true")
     for p in (td, fl, jn, lb):
         p.add_argument("--en", action="store_true", help="영어로 (파일에서 옮긴 판정 문장은 한국어 그대로)")
-    st = sub.add_parser("site", help="데모 폴더로 공개용 쪽 넷 (합성 자료만, 한국어와 영어)")
+    st = sub.add_parser("site", help="데모 폴더로 공개용 쪽 여섯 (합성 자료만, 한국어와 영어)")
     st.add_argument("--demo", default="trader-kr-demo", help="demo.py 가 만든 폴더")
     st.add_argument("--out", default="_site")
     st.add_argument("--repo", help="머리 줄에 붙일 저장소 주소")

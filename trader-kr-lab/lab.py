@@ -451,11 +451,12 @@ def pick_lock(dirname, nm):
 
 
 def forward_load(symbols, after, end, offline=None, progress=None):
-    """잠근 날 뒤 ~ end 의 온전한 거래일. 못 읽은 종목은 건너뛰지 않고 errors 로 돌려준다."""
+    """잠근 날 뒤 ~ end 의 온전한 거래일. 못 읽은 종목은 건너뛰지 않고 errors 로 돌려준다.
+    synthetic: 읽은 차트가 모두 합성 자료라고 적힌 파일에서 왔나 (하나라도 아니면 False)."""
     start = datetime.datetime.combine(after + datetime.timedelta(days=1), datetime.time(0, 0))
     stop = datetime.datetime.combine(end, datetime.time(15, 31))
     lo, hi = after.isoformat(), end.isoformat()
-    by, errors = {}, {}
+    by, errors, synthetic = {}, {}, True
     for i, sym in enumerate(symbols, 1):
         if progress and not offline:
             progress("  %d / %d: %s 1분봉 (캐시에 있는 구간은 건너뜀)..." % (i, len(symbols), sym))
@@ -464,8 +465,9 @@ def forward_load(symbols, after, end, offline=None, progress=None):
         except data.DataError as e:
             errors[sym] = str(e)
             continue
+        synthetic = synthetic and ch.get("synthetic") is True
         by[sym] = {d: Dd for d, Dd in full_sessions(ch).items() if lo < d <= hi}
-    return by, errors
+    return by, errors, synthetic and bool(by)
 
 
 def forward_trades(by, v, cost, after):
@@ -512,9 +514,9 @@ def forward_update(lock, now, dirname=FORWARD_DIR, offline=None, progress=None):
         raise LabError("잠근 파일의 날짜 %r 를 읽지 못했습니다" % lock["after"])
     end = now.date() if now.time() >= datetime.time(15, 31) else now.date() - datetime.timedelta(days=1)
     syms = lock["symbols"]
-    by, counts = {}, {s: 0 for s in syms}
+    by, counts, synthetic = {}, {s: 0 for s in syms}, False
     if end > after:
-        by, errors = forward_load(syms, after, end, offline, progress)
+        by, errors, synthetic = forward_load(syms, after, end, offline, progress)
         if errors:
             raise LabError("자료를 읽지 못한 종목이 있어 멈춥니다 (빠진 채로 성적을 내지 않습니다): %s" % "; ".join(
                 "%s: %s" % (s, errors[s]) for s in sorted(errors)))
@@ -532,7 +534,8 @@ def forward_update(lock, now, dirname=FORWARD_DIR, offline=None, progress=None):
            "updated_at": now.strftime("%Y-%m-%d %H:%M"), "end": end.isoformat(), "sessions": counts,
            "dates": [dates[0], dates[-1]] if dates else None, "cost": lock["cost"], "judge_trades": lock["judge_trades"],
            "trades": [dict(x, R=round(x["R"], 6), R_net=round(x["R_net"], 6)) for x in trades],
-           "stats": st, "verdict": code, "verdict_text": text}
+           "stats": st, "verdict": code, "verdict_text": text,
+           "synthetic": synthetic}          # 합성 자료 표시가 있는 파일로만 잰 결과인가 (공개용 쪽은 True 만 받는다)
     krx.write_json(forward_paths(dirname, lock["name"])[1], res)
     return res
 
@@ -543,7 +546,7 @@ def cost_line(c):
 
 
 def lock_report(doc, path):
-    return ["잠갔습니다: %s" % path,
+    return ["잠갔습니다: %s" % path.replace(os.sep, "/"),
             "  규칙: %s" % doc["rule"],
             "  종목 %d개: %s" % (len(doc["symbols"]), ", ".join(doc["symbols"])),
             "  " + cost_line(doc["cost"]),
@@ -598,7 +601,7 @@ def forward_main(a, parser):
                 print(json.dumps(res, ensure_ascii=False, indent=2))
             else:
                 print("\n".join(forward_report(res)))
-                print("%s 에 썼습니다." % forward_paths(a.dir, nm)[1])
+                print("%s 에 썼습니다." % forward_paths(a.dir, nm)[1].replace(os.sep, "/"))
         else:
             parser.print_help()
             return 1

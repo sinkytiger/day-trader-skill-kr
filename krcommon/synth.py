@@ -6,6 +6,7 @@ make_history() 는 합성 종목 SYN001 의 62 거래일 1분봉을 만든다. �
   09:15~10:10 범위 안에서 움직임 (종가 30,000 ~ 30,250)
   10:10~10:15 5분봉이 30,450 에 끝나 범위 고가를 넘음 -> 10:15 신호, 30,450
 그 앞 61 거래일은 시드 고정 무작위 걸음이다. 호가 단위(50원)를 지킨다.
+거래일은 평일에서 2026년 KRX 휴장일 (HOLIDAYS) 을 뺀 날이다.
 """
 
 import datetime
@@ -16,12 +17,24 @@ from krcommon import krx
 SYMBOL = "SYN001"
 PLAN_DAY = datetime.date(2026, 10, 28)
 TICK = 50
+# 합성 달력에서 빼는 2026년 KRX 휴장일 (6~10월만). 2026-12-10 에 휴장일 정리 사이트와 기사로 확인했다: 8/17, 추석,
+# 한글날은 여러 곳이 같고, 6/3·7/17 은 기사 한 곳, 10/5 는 한 곳이 다르게 적었다. 거래소 공지 원문은 대조하지 않았다.
+# 합성 자료의 날짜일 뿐이고, 실제 장 운영은 토스증권 장 정보로 본다.
+HOLIDAYS = frozenset(datetime.date(2026, m, d) for m, d in (
+    (6, 3),      # 지방선거
+    (7, 17),     # 제헌절
+    (8, 17),     # 광복절 대체공휴일
+    (9, 24), (9, 25),   # 추석
+    (10, 5),     # 개천절 대체공휴일
+    (10, 9),     # 한글날
+))
 
 
 def business_days(end, n):
+    """end 까지 (포함) 거래일 n 개: 평일에서 HOLIDAYS 를 뺀다."""
     out, d = [], end
     while len(out) < n:
-        if d.weekday() < 5:
+        if d.weekday() < 5 and d not in HOLIDAYS:
             out.append(d)
         d -= datetime.timedelta(days=1)
     return sorted(out)

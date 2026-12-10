@@ -275,7 +275,7 @@ class FromDemo(unittest.TestCase):
         out = os.path.join(self.tmp, "_site")
         paths = htmlreport.site(self.dir, out, "https://github.com/OWNER/REPO")
         self.assertEqual(sorted(os.path.relpath(p, out).replace(os.sep, "/") for p in paths),
-                         ["en/index.html", "en/today.html", "index.html", "today.html"])
+                         ["en/index.html", "en/lab.html", "en/today.html", "index.html", "lab.html", "today.html"])
         with open(os.path.join(out, "index.html"), encoding="utf-8") as fh:
             index = fh.read()
         with open(os.path.join(out, "today.html"), encoding="utf-8") as fh:
@@ -315,6 +315,34 @@ class FromDemo(unittest.TestCase):
             self.assertEqual(re.findall(r"https?://[^'\"<\s]+", page), ["https://github.com/OWNER/REPO"])
             self.assertEqual(korean_left(page, self.copied_korean(*files)), [], name)
 
+    def test_site_lab_page_shows_the_locked_demo_rule(self):
+        out = os.path.join(self.tmp, "_site_lab")
+        htmlreport.site(self.dir, out, "https://github.com/OWNER/REPO")
+        pages = {}
+        for name in ("lab.html", "en/lab.html"):
+            with open(os.path.join(out, name), encoding="utf-8") as fh:
+                pages[name] = fh.read()
+        ko, en = pages["lab.html"], pages["en/lab.html"]
+        fw = read(self.k(os.path.join("forward", demo.FORWARD + ".json")))
+        lab = read(self.k("lab.json"))
+        self.assertIs(fw["synthetic"], True)
+        self.assertEqual(fw["rule"], next(f["rule"] for f in lab["folds"] if f.get("rule")))   # 1회차가 고른 규칙
+        self.assertEqual(fw["after"], next(f["train"][1] for f in lab["folds"] if f.get("rule")))
+        self.assertIn("<a href='today.html'>오늘 장 한 번에 보기</a><span class='here'>실험실·미래 검증</span>", ko)
+        self.assertIn("<a href='en/lab.html'>English</a>", ko)
+        self.assertIn("<a href='../lab.html'>한국어</a>", en)
+        self.assertIn(htmlreport.esc(fw["verdict_text"]), ko)
+        self.assertIn(htmlreport.esc(lab["verdict"]), ko)
+        self.assertIn(htmlreport.NOTE_SYNTH, ko)
+        self.assertNotIn(htmlreport.NOTE_TOSS, ko)
+        self.assertIn("forward/%s.json" % demo.FORWARD, ko)       # 출처 줄은 데모 폴더 기준
+        self.assertNotIn(self.dir.replace(os.sep, "/"), ko)
+        for page in (ko, en):
+            self.assertEqual(re.findall(r"https?://[^'\"<\s]+", page), ["https://github.com/OWNER/REPO"])
+            self.assertNotRegex(page, r"<(img|link|iframe)\b|<script[^>]+src=")
+        self.assertIn(htmlreport.esc(htmlreport.SITE_INTRO_EN), en)
+        self.assertIn("ORB15 mid-stop 1R cost-filter", en)
+
     def test_site_refuses_anything_but_the_synthetic_demo(self):
         """공개용 쪽은 합성 자료로만: 데모 표시가 없거나, 요약·재생 파일 하나라도 합성 표시가 없으면 멈춘다.
         저장해 둔 토스 분봉으로 돌린 결과 ("offline" 인데 합성 표시 없음) 도 막는다."""
@@ -339,6 +367,17 @@ class FromDemo(unittest.TestCase):
             with self.assertRaises(htmlreport.ReportError, msg=bad):
                 htmlreport.site(copy, out)
         krx.write_json(summary_path, summary)
+        fw_path = os.path.join(copy, "trader-kr", "forward", demo.FORWARD + ".json")
+        fw = read(fw_path)
+        self.assertIs(fw["synthetic"], True)
+        for bad in ({"synthetic": False}, {}):
+            krx.write_json(fw_path, dict({k: v for k, v in fw.items() if k != "synthetic"}, **bad))
+            with self.assertRaises(htmlreport.ReportError, msg=bad):
+                htmlreport.site(copy, out)
+        os.remove(fw_path)                     # 잠금만 있고 결과가 없는 것도 막는다
+        with self.assertRaises(htmlreport.ReportError):
+            htmlreport.site(copy, out)
+        krx.write_json(fw_path, fw)
         os.remove(os.path.join(copy, demo.MARK))
         with self.assertRaises(htmlreport.ReportError):
             htmlreport.site(copy, out)
