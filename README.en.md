@@ -124,8 +124,8 @@ six late entries, two ignored stops and one missed flat-by time mixed in on purp
 limits, journal trades, walk-forward rounds, overfitting ranks and rule scores also have table views. The lab and the forward test of the
 locked rule are drawn separately to `trader-kr-demo/trader-kr/lab.html` (`lab.en.html` with `--en`).
 Hover a dot or bar, or tab to a chart and use the arrow keys, to see its numbers (on a phone, tap it); if your
-computer is set to dark mode, the charts turn dark too. On a phone the charts keep a readable text size and scroll
-sideways, with a one-line hint above each chart that is wider than the screen.
+computer is set to dark mode, the charts turn dark too. On a phone the charts stop shrinking at 600px so the text stays
+readable and scroll sideways, with a one-line hint above each chart or table that is wider than the screen.
 Verdict sentences and 95% CIs are copied from the files each skill wrote (so the verdicts stay in Korean); the page
 only adds sums, counts, ratios, means per setting and chart titles from those values. The page
 loads no outside fonts or scripts, so it opens offline. Asking Claude "오늘 장 봐 줘" on live data writes

@@ -279,6 +279,16 @@ class FromDemo(unittest.TestCase):
             self.assertNotRegex(page, r"__[A-Z0-9]+__")                # 바꾸지 않은 자리표시가 없다
             self.assertIn("@media (max-width: 647px)", page)
 
+    def test_number_boxes_stay_inside_the_chart(self):
+        """숫자 상자는 그림 상자 안에 뜬다. 그림 상자는 옆으로 밀리게 해 두어 위아래로 넘치면 잘린다.
+        휴대폰에서 상자 폭이 오른쪽 남은 자리에 따라 줄면 글이 여러 줄로 길어져 넘쳤다 (2026-12-10, 375px 에서 점·막대를
+        모두 눌러 보니 공개 쪽 여섯 장에서 1,704번 중 686번). 브라우저 확인은 시험 밖에서 하고, 여기서는 두 장치를 지킨다."""
+        page = htmlreport.demo_page(self.dir)
+        phone = page[page.index("@media (max-width: 647px)"):]
+        self.assertRegex(phone[:phone.index("}\n}")], r"\.tip \{[^}]*width: max-content;[^}]*max-width: 260px;")
+        self.assertIn("top = Math.max(0, Math.min(top, H - h));", page)   # 위아래를 그림 상자 높이 안으로
+        self.assertIn("left = Math.max(v0, Math.min(left, v1 - tip.offsetWidth));", page)   # 옆은 보이는 부분 안으로
+
     def test_english_page_keeps_only_the_copied_korean(self):
         page = htmlreport.english(htmlreport.demo_page, self.dir)
         self.assertIn("<html lang='en'>", page)

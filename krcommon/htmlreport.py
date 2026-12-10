@@ -17,9 +17,10 @@
 표준 라이브러리만 쓰고 네트워크를 쓰지 않는다 (외부 글꼴·스크립트·이미지 없음). 그림은 SVG 이고,
 그림 묶음마다 바탕 숫자를 표로도 볼 수 있다. 파일 하나를 못 읽으면 그 부분만 빼고, 뺐다고 화면에 적는다.
 점·막대에 마우스를 올리거나 그림을 골라(Tab) 화살표 키를 누르면 숫자 상자가 뜬다 (휴대폰은 누르면). 컴퓨터가 어두운
-화면이면 그림도 어둡게. 휴대폰에서는 그림을 줄이지 않고 옆으로 밀게 하고, 화면보다 넓은 그림 위에만 안내 줄을 붙인다.
+화면이면 그림도 어둡게. 휴대폰에서는 그림을 600px 아래로 줄이지 않고 옆으로 밀게 하고, 화면보다 넓은 그림·표 위에만 안내 줄을 붙인다.
 토스증권 시세로 만든 화면은 본인 매매 참고용이다: 공유하거나 게시하지 않는다 (화면 아래에도 적는다).
-site 는 demo.py 가 만든 합성 자료 폴더만 받는다: 데모 표시 파일이 없거나 파일 하나라도 합성 자료가 아니면 멈춘다.
+site 는 demo.py 가 만든 합성 자료 폴더만 받는다: 데모 표시 파일이 없거나, 오늘 장 요약·타임머신 재생·미래 검증 결과
+파일 중 하나라도 합성 자료 표시가 없으면 멈춘다.
 """
 
 import argparse
@@ -1739,7 +1740,7 @@ a { color: var(--acc); }
 .swipe { font-size: 12px; color: var(--ink3); margin: 6px 0 -2px; }
 @media (max-width: 647px) {
   main { padding: 16px 16px 40px; }
-  .tip { white-space: normal; max-width: 260px; }
+  .tip { white-space: normal; width: max-content; max-width: 260px; }
 }
 @media print { .top { -webkit-print-color-adjust: exact; print-color-adjust: exact; } details { display: none; } }
 """ % dict(INK=INK, INK2=INK2, INK3=INK3, LINE=LINE, GRID=GRID, ACC=ACC, ACC_BG=ACC_BG, FONT=FONT,
@@ -1831,8 +1832,13 @@ JS = """
       var left = (b.x + b.width) * sx + 10;
       if (left + tip.offsetWidth > v1) left = b.x * sx - tip.offsetWidth - 10;
       left = Math.max(v0, Math.min(left, v1 - tip.offsetWidth));
-      var top = b.y * sy - tip.offsetHeight - 8;
+      // 위에 자리가 없으면 아래, 아래도 그림 밖이면 표시 옆 위쪽에 둔다. 그림 상자 높이 안으로 맞춘다
+      // (그림 상자는 가로로 넘치면 스크롤되게 해 두어서 위아래로 넘친 부분도 잘린다).
+      var h = tip.offsetHeight, H = wrap.clientHeight;
+      var top = b.y * sy - h - 8;
       if (top < 0) top = (b.y + b.height) * sy + 8;
+      if (top + h > H) top = b.y * sy;
+      top = Math.max(0, Math.min(top, H - h));
       tip.style.left = left + 'px';
       tip.style.top = top + 'px';
     }

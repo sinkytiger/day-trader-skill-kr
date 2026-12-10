@@ -1,5 +1,5 @@
 # 키 없는 데모가 합성 자료로 만든 그림 화면을 GitHub Pages 에 올린다. 키도 비밀값도 쓰지 않는다.
-# htmlreport.py site 는 demo.py 가 만든 폴더만 받고, 합성 자료가 아닌 파일이 하나라도 있으면 멈춘다.
+# htmlreport.py site 는 demo.py 가 만든 폴더만 받고, 오늘 장 요약·타임머신 재생·미래 검증 결과에 합성 자료 표시가 없으면 멈춘다.
 name: pages
 
 on:
