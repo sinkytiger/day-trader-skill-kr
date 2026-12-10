@@ -109,10 +109,12 @@ break-even), the limit that set the share count, the risk check, the journal and
 train against test score for each walk-forward round; score by each setting that makes up a rule). Journal trends
 (cumulative R after costs, rule breaks per week, what the costs took) need many trades, so the demo builds a
 synthetic example journal from the 49 trades the time machine got by applying the same rule to past sessions, with
-six late entries, two ignored stops and one missed flat-by time mixed in on purpose. Each chart has a table view.
+six late entries, two ignored stops and one missed flat-by time mixed in on purpose. The price band, past trades,
+limits, journal trades, walk-forward rounds and rule scores also have table views.
 Hover a dot or bar, or tab to a chart and use the arrow keys, to see its numbers; if your computer is set to dark
 mode, the charts turn dark too.
-Numbers are copied from the files each skill wrote; verdict sentences are copied too, so they stay in Korean. The page
+Verdict sentences and 95% CIs are copied from the files each skill wrote (so the verdicts stay in Korean); the page
+only adds sums, counts, ratios, means per setting and chart titles from those values. The page
 loads no outside fonts or scripts, so it opens offline. Asking Claude "오늘 장 봐 줘" on live data writes
 `trader-kr/today/report.html` in the same layout, and `python krcommon/htmlreport.py journal --en` draws your own
 journal to `trader-kr/journal.html`. `python krcommon/htmlreport.py lab --en` draws your lab results and locked rules
