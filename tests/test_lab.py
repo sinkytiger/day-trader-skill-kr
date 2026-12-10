@@ -282,6 +282,75 @@ class Forward(unittest.TestCase):
         self.assertIn("아직 잠근 날 뒤에", out)
 
 
+class Overfitting(unittest.TestCase):
+    """과최적화 확률 (CSCV). 작은 자료로 손으로 셀 수 있는 경우를 본다."""
+    @staticmethod
+    def days(n):
+        return ["2026-08-%02d" % (i + 1) for i in range(n)]
+
+    @staticmethod
+    def rules(dates, *fns):
+        return [[{"date": d, "R_net": f(i)} for i, d in enumerate(dates)] for f in fns]
+
+    def test_a_rule_that_stays_best_is_never_overfit(self):
+        d = self.days(16)                                    # 16일 -> 4일씩 4조각, 반쪽 고르는 조합 6가지
+        pb = lab.pbo_cscv(self.rules(d, lambda i: 1.0, lambda i: 0.0), d)
+        self.assertEqual((pb["blocks"], pb["block_sessions"], pb["combinations"], pb["counted"]), (4, 4, 6, 6))
+        self.assertEqual((pb["pbo"], pb["loss_share"]), (0.0, 0.0))
+        self.assertEqual(pb["rank_hist"][6], 6)              # 2개 중 1등: w = 2/3
+        self.assertEqual(pb["dropped_oldest"], 0)
+
+    def test_a_rule_that_flips_is_overfit_every_time(self):
+        """규칙 0 은 앞 8일 +1, 뒤 8일 -1. 규칙 1 은 늘 0.
+        앞 두 조각이 고르는 반쪽이면 규칙 0 을 골라 뒤에서 꼴찌 (손실), 뒤 두 조각이면 규칙 1 을 골라 꼴찌 (손실 아님),
+        섞인 4가지는 고르는 반쪽에서 동점 -> 앞 규칙 (0) 을 골라 나머지 반쪽에서도 동점 -> 평균 순위 1.5, w = 0.5."""
+        d = self.days(16)
+        pb = lab.pbo_cscv(self.rules(d, lambda i: 1.0 if i < 8 else -1.0, lambda i: 0.0), d)
+        self.assertEqual(pb["pbo"], 1.0)
+        self.assertEqual(pb["loss_share"], round(1 / 6.0, 4))
+        self.assertEqual(pb["rank_hist"][3], 2)              # w = 1/3
+        self.assertEqual(pb["rank_hist"][4], 4)              # w = 0.5 는 중간 이하 칸
+        self.assertEqual(pb["median_logit"], 0.0)
+
+    def test_min_trades_and_skips(self):
+        d = self.days(16)
+        trades = self.rules(d, lambda i: 1.0, lambda i: 0.0)
+        pb = lab.pbo_cscv(trades, d, min_trades=999)         # 고를 규칙이 없다
+        self.assertIsNone(pb["pbo"])
+        self.assertEqual((pb["skipped_no_pick"], pb["counted"]), (6, 0))
+        self.assertIn("셀 수 있는 조합이 없었습니다", " ".join(lab.pbo_lines(pb)))
+        # 규칙 0 이 앞 8일에만 거래하면, 앞 두 조각이 고르는 반쪽인 조합에서 나머지 반쪽 거래가 없다
+        only_early = [[x for x in trades[0] if x["date"] < d[8]], trades[1]]
+        pb = lab.pbo_cscv(only_early, d)
+        self.assertEqual(pb["skipped_no_test_trades"], 1)
+        self.assertEqual(pb["counted"] + pb["skipped_no_test_trades"] + pb["skipped_no_pick"], pb["combinations"])
+
+    def test_sizes(self):
+        d = self.days(18)                                    # 18일 -> 4일씩 4조각, 가장 오래된 2일은 뺀다
+        pb = lab.pbo_cscv(self.rules(d, lambda i: 1.0, lambda i: 0.0), d)
+        self.assertEqual((pb["blocks"], pb["dropped_oldest"], pb["first_used"]), (4, 2, d[2]))
+        d = self.days(15)                                    # 조각 4개를 못 만든다
+        self.assertIsNone(lab.pbo_cscv(self.rules(d, lambda i: 1.0, lambda i: 0.0), d))
+        self.assertIn("계산하지 않았습니다", lab.pbo_lines(None)[0])
+        d = self.days(200)                                   # 조각은 16개까지
+        self.assertEqual(lab.pbo_cscv(self.rules(d, lambda i: 1.0, lambda i: 0.0), d)["blocks"], 16)
+        self.assertIsNone(lab.pbo_cscv(self.rules(d, lambda i: 1.0), d))   # 규칙 하나면 순위가 없다
+
+    def test_on_the_demo_grid(self):
+        by = {"SYN001": lab.full_sessions(synth.make_history()), "SYN002": lab.full_sessions(second_symbol())}
+        res = lab.experiment(by, lab.default_grid(), COST, train=30, test=10, min_trades=10)
+        pb = res["pbo"]
+        self.assertEqual((pb["blocks"], pb["block_sessions"], pb["combinations"], pb["dropped_oldest"]), (14, 4, 3432, 6))
+        self.assertEqual(sum(pb["rank_hist"]), pb["counted"])
+        self.assertEqual(sum(pb["rank_hist"][:5]), round(pb["pbo"] * pb["counted"]))
+        self.assertTrue(0 <= pb["pbo"] <= 1)
+        text = lab.report(res)
+        self.assertTrue(any(x.startswith("4. 과최적화 확률 (PBO, CSCV)") for x in text))
+        self.assertLess(next(i for i, x in enumerate(text) if x.startswith("4.")),
+                        next(i for i, x in enumerate(text) if x.startswith("고른 규칙의 시험 기간 성적")))
+        self.assertNotIn("과최적화", lab.verdict(res))       # 판정 문장은 그대로
+
+
 class Verdict(unittest.TestCase):
     @staticmethod
     def trades(nets):

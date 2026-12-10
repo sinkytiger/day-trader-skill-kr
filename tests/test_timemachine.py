@@ -120,6 +120,35 @@ class Run(unittest.TestCase):
         self.assertTrue(any(x.endswith("target") for x in art))
 
 
+class SameBarReplays(unittest.TestCase):
+    """몬테카를로 재생: 한 5분봉에서 손절과 목표가 다 닿으면 손절로 세고, 그 수를 따로 적는다."""
+    def pool(self, h, l):
+        return [[(1.0, h, l, 1.0)]] * tm.SESSION_BARS
+
+    def test_counted_as_stop_and_reported(self):
+        m = tm.simulate(self.pool(1.03, 0.97), 30450, 30100, 31150, 14, 75, replays=50)   # 첫 봉이 둘 다 닿는다
+        self.assertEqual((m["p_stop"], m["same_bar_stop"], m["p_same_bar"]), (1.0, 50, 1.0))
+        m = tm.simulate(self.pool(1.001, 0.97), 30450, 30100, 31150, 14, 75, replays=50)  # 손절만 닿는다
+        self.assertEqual((m["p_stop"], m["same_bar_stop"]), (1.0, 0))
+        b = tm.simulate_blocks([("2026-10-01", [{"h": 103.0, "l": 97.0, "c": 100.0}] * tm.SESSION_BARS)],
+                               30450, 30100, 31150, 14, 75, replays=20)
+        self.assertEqual((b["p_stop"], b["same_bar_stop"], b["p_same_bar"]), (1.0, 20, 1.0))
+
+    def test_note_when_counting_them_as_targets_would_change_the_verdict(self):
+        mc = {"p_target": 0.20, "p_stop": 0.40, "p_neither": 0.40, "r_at_target": 2.0, "until": "15:20",
+              "avg_R": -0.1, "avg_R_net": -0.2, "p_same_bar": 0.15, "same_bar_stop": 150}
+        notes = tm.verdict_notes(mc)                       # 지금 본전 (1/3), 목표로 치면 0.35 / 0.60
+        self.assertTrue(any("판정이 '목표 쪽으로 강하게 기웁니다' 로 바뀝니다" in x for x in notes), notes)
+        self.assertFalse(any("손절로 센 재생" in x for x in tm.verdict_notes(dict(mc, p_same_bar=0.01))))
+        self.assertFalse(any("손절로 센 재생" in x for x in tm.verdict_notes(dict(mc, p_same_bar=0.0))))
+
+    def test_demo_report_says_none(self):
+        chart = synth.make_history()
+        doc = tm.time_machine(chart, tm.normalize_plan(PLAN), NOW, replays=300)
+        self.assertEqual(doc["mc"]["same_bar_stop"], 0)
+        self.assertIn("  한 5분봉에서 손절과 목표가 다 닿은 재생은 없었습니다 (있으면 손절로 셉니다).", tm.report(doc))
+
+
 class SameBar(unittest.TestCase):
     """지난 거래일 재적용: 한 5분봉에서 손절과 목표가 다 닿으면 1분봉으로 먼저 닿은 쪽을 가린다."""
     RULE = {"setup": "orb", "or_minutes": 15, "stop_rule": "or_mid", "target_r": 2.0}

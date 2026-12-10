@@ -271,6 +271,13 @@ def en_summary(folder, key):
                      "Holm correction: %d." % (pos, L["rules"], sig))
         if pos == 0 and sig == 0:
             text += " The prices are a seeded random walk, so this is the right answer: nothing is left after costs."
+        pb = L.get("pbo") or {}
+        if pb.get("pbo") is not None:
+            text += (" Probability of backtest overfitting (CSCV, %s splits): the rule picked on one half ranked at or "
+                     "below the middle on the other half in %s of them, and lost money there in %s."
+                     % (format(pb["counted"], ","), pct(pb["pbo"], 0), pct(pb["loss_share"], 0)))
+            if pb["loss_share"] >= 0.5:
+                text += " Ranking above the middle is not the same as making money."
         return text
     if key == "forward":
         F = read(folder, os.path.join("forward", FORWARD + ".json"))

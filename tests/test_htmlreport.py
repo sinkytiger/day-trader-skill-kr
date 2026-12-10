@@ -159,7 +159,7 @@ class FromDemo(unittest.TestCase):
         self.assertIn(htmlreport.esc(htmlreport.NOTE_TOSS), page)       # 본인 쪽: 공유 말라는 문구
         self.assertNotIn(htmlreport.NOTE_SYNTH, page)
         en = htmlreport.english(htmlreport.lab_page, self.k("lab.json"), d)
-        self.assertEqual(korean_left(en, [low["verdict_text"], syn["verdict_text"], lab["verdict"]]), [])
+        self.assertEqual(korean_left(en, [low["verdict_text"], syn["verdict_text"], lab["verdict"], lab["pbo_text"]]), [])
         self.assertIn("ORB15 low-stop 1.5R", en)
 
     def test_lab_command_needs_a_lab_file_or_a_lock(self):
@@ -255,8 +255,29 @@ class FromDemo(unittest.TestCase):
             allowed.append(" ".join([tm["verdict"]] + tm.get("verdict_notes", [])))
             res = rk["results"][0]
             allowed += res["info"] + res["warnings"] + res["reasons"]
-        allowed.append(read(self.k("lab.json"))["verdict"])
+        lab = read(self.k("lab.json"))
+        allowed += [lab["verdict"], lab["pbo_text"]]                 # 실험실 판정과 과최적화 풀이 (파일 그대로)
         return allowed
+
+    def test_time_machine_counts_same_bar_replays(self):
+        mc = read(self.k("timemachine.json"))["mc"]
+        self.assertEqual(mc["same_bar_stop"], 0)
+        self.assertIn("한 5분봉에서 손절과 목표가 다 닿은 재생은 없었습니다 (있으면 손절로 셉니다).", htmlreport.demo_page(self.dir))
+        self.assertIn("No replay had one 5-minute bar touch both stop and target",
+                      htmlreport.english(htmlreport.demo_page, self.dir))
+        self.assertEqual(htmlreport.same_bar_mc({"p_target": 0.2}), "")          # 예전 파일
+        line = htmlreport.same_bar_mc({"p_target": 0.2, "same_bar_stop": 30, "p_same_bar": 0.015})
+        self.assertIn("재생 1.5% 는 봉 안의 순서를 몰라 손절로 셌습니다. 모두 목표로 치면 목표 먼저 21.5%.", line)
+
+    def test_phone_hint_is_in_the_page_language(self):
+        ko, en = htmlreport.demo_page(self.dir), htmlreport.english(htmlreport.demo_page, self.dir)
+        self.assertIn("옆으로 밀거나 휴대폰을 가로로 돌리면 전체가 보입니다", ko)
+        self.assertIn("Swipe sideways, or turn the phone, to see all of it", en)
+        self.assertIn("Scroll sideways to see the rest", en)
+        self.assertNotIn("옆으로 밀", en)
+        for page in (ko, en):
+            self.assertNotRegex(page, r"__[A-Z0-9]+__")                # 바꾸지 않은 자리표시가 없다
+            self.assertIn("@media (max-width: 647px)", page)
 
     def test_english_page_keeps_only_the_copied_korean(self):
         page = htmlreport.english(htmlreport.demo_page, self.dir)
@@ -333,6 +354,12 @@ class FromDemo(unittest.TestCase):
         self.assertIn("<a href='../lab.html'>한국어</a>", en)
         self.assertIn(htmlreport.esc(fw["verdict_text"]), ko)
         self.assertIn(htmlreport.esc(lab["verdict"]), ko)
+        pb = lab["pbo"]                                              # 과최적화 확률: 글은 lab.json 그대로, 막대 10개
+        self.assertIn("과최적화 확률 (PBO) %s" % htmlreport.pct(pb["pbo"]), ko)
+        self.assertIn(htmlreport.esc(lab["pbo_text"]), ko)
+        self.assertIn("Probability of backtest overfitting (PBO) %s" % htmlreport.pct(pb["pbo"]), en)
+        self.assertEqual(htmlreport.pbo_svg(pb).count("<rect"), sum(1 for n in pb["rank_hist"] if n))
+        self.assertEqual(htmlreport.pbo_block({}), "")                # pbo 가 없는 예전 lab.json
         self.assertIn(htmlreport.NOTE_SYNTH, ko)
         self.assertNotIn(htmlreport.NOTE_TOSS, ko)
         self.assertIn("forward/%s.json" % demo.FORWARD, ko)       # 출처 줄은 데모 폴더 기준

@@ -26,7 +26,16 @@
      고르고, 바로 뒤 --test 거래일에 그 규칙만 적용한다. --test 만큼 밀며 되풀이한다. 시험 기간
      거래만 모은 평균 R 과 95% 부트스트랩 구간이 이 실험실의 답이다.
   3. 비용: 비용 전·후 평균 R, 비용이 비용 전 이익에서 가져간 몫, 비용 필터를 켠 규칙과 끈 규칙 비교.
-  4. 미래 검증 (forward): 규칙 하나와 종목·비용을 잠그고, 잠근 날 뒤의 거래일에만 같은 체결 계산을
+  4. 과최적화 확률 (PBO): Bailey, Borwein, López de Prado, Zhu, "The Probability of Backtest Overfitting",
+     Journal of Computational Finance 20(4), 2017 의 CSCV. 거래일을 같은 크기 S 조각(짝수, 최대 16, 조각당
+     4일 이상)으로 나눈다. 크기를 맞추려고 가장 오래된 거래일 몇 개는 뺀다. 조각 절반을 고르는 모든 조합마다
+     워크포워드와 같은 기준(그 반쪽 거래가 --min-trades 건 이상인 규칙 중 거래당 비용 뺀 평균 R 이 가장 큰 것)
+     으로 규칙을 고르고, 나머지 반쪽에서 거래가 있는 규칙 N 개 중 순위 w = 순위 / (N + 1) 를 본다 (같은 값은
+     평균 순위). PBO 는 logit(w) <= 0, 곧 고른 규칙이 나머지 반쪽에서 중간 이하였던 조합의 비율이다. 손실
+     비율은 고른 규칙의 나머지 반쪽 평균 R 이 0 보다 작았던 조합의 비율이다. 고를 규칙이 없거나 고른 규칙이
+     나머지 반쪽에서 거래가 없는 조합은 세지 않고 그 수를 적는다. 워크포워드와 따로 보는 참고 지표이고 판정
+     문장은 바꾸지 않는다.
+  5. 미래 검증 (forward): 규칙 하나와 종목·비용을 잠그고, 잠근 날 뒤의 거래일에만 같은 체결 계산을
      적용한다. 판정은 처음 --judge-trades 건(기본 200)으로 한 번만: 그 비용 뺀 평균 R 의 95% 구간
      아래쪽이 0보다 크면 넘음. 잠근 파일이나 체결 계산(run_rule)이 바뀌면 update 를 멈춘다.
 
@@ -38,6 +47,7 @@ import argparse
 import datetime
 import hashlib
 import inspect
+import itertools
 import json
 import math
 import os
@@ -209,6 +219,101 @@ def bootstrap(xs, seed=19, n=2000):
     return round(means[int(0.025 * n)], 3), round(means[min(n - 1, int(0.975 * n))], 3)
 
 
+PBO_MAX_BLOCKS = 16
+PBO_MIN_BLOCK_SESSIONS = 4
+
+
+def pbo_cscv(trades, dates, min_trades=1, max_blocks=PBO_MAX_BLOCKS):
+    """과최적화 확률 (PBO, CSCV). trades: 규칙마다 거래 목록 (date, R_net), dates: 오래된 것부터 거래일.
+    고르는 기준은 워크포워드와 같다: 반쪽 거래가 min_trades 건 이상인 규칙 중 거래당 비용 뺀 평균 R 이 가장 큰 것.
+    거래일이 너무 적어 조각을 4개 이상 못 만들거나 규칙이 2개 미만이면 None."""
+    T, N = len(dates), len(trades)
+    S = min(max_blocks, (T // PBO_MIN_BLOCK_SESSIONS) // 2 * 2)
+    if S < 4 or N < 2:
+        return None
+    rows = T // S
+    used = dates[T - rows * S:]                 # 조각 크기를 같게: 가장 오래된 T mod S 거래일은 뺀다
+    where = {d: i // rows for i, d in enumerate(used)}
+    total = [[0.0] * N for _ in range(S)]
+    count = [[0] * N for _ in range(S)]
+    for n, rs in enumerate(trades):
+        for x in rs:
+            b = where.get(x["date"])
+            if b is not None:
+                total[b][n] += x["R_net"]
+                count[b][n] += 1
+    half = S // 2
+
+    def avg(blocks, n):
+        k = sum(count[b][n] for b in blocks)
+        return (sum(total[b][n] for b in blocks) / k if k else None), k
+
+    combos = lossy = overfit = no_pick = no_trades = 0
+    hist = [0] * 10
+    logits = []
+    for c in itertools.combinations(range(S), half):
+        rest = [b for b in range(S) if b not in c]
+        best, best_m = None, None
+        for n in range(N):
+            m, k = avg(c, n)
+            if k >= min_trades and (best_m is None or m > best_m):   # 같으면 앞 규칙 (워크포워드와 같다)
+                best, best_m = n, m
+        if best is None:
+            no_pick += 1
+            continue
+        out = [avg(rest, n)[0] for n in range(N)]
+        x = out[best]
+        if x is None:
+            no_trades += 1
+            continue
+        ranked = [v for v in out if v is not None]
+        rank = 1 + sum(1 for v in ranked if v < x) + 0.5 * (sum(1 for v in ranked if v == x) - 1)
+        w = rank / (len(ranked) + 1.0)
+        lam = math.log(w / (1.0 - w))
+        logits.append(lam)
+        combos += 1
+        overfit += lam <= 0
+        lossy += x < 0
+        k = min(9, int(w * 10))
+        hist[min(k, 4) if lam <= 0 else k] += 1   # 중간(0.5) 이하는 아래 칸에
+    out = {"method": "CSCV", "blocks": S, "block_sessions": rows, "sessions_used": rows * S,
+           "dropped_oldest": T - rows * S, "first_used": used[0], "rules": N, "min_trades": min_trades,
+           "combinations": combos + no_pick + no_trades, "counted": combos, "skipped_no_pick": no_pick,
+           "skipped_no_test_trades": no_trades, "metric": "거래당 비용 뺀 평균 R (워크포워드와 같은 기준)"}
+    if not combos:
+        return dict(out, pbo=None, loss_share=None, median_logit=None, rank_hist=hist)
+    return dict(out, pbo=round(overfit / float(combos), 4), loss_share=round(lossy / float(combos), 4),
+                median_logit=round(statistics.median(logits), 3), rank_hist=hist)
+
+
+def pbo_lines(pb):
+    if not pb:
+        return ["4. 과최적화 확률 (PBO): 거래일이 %d일보다 적어 계산하지 않았습니다." % (4 * PBO_MIN_BLOCK_SESSIONS)]
+    head = ("4. 과최적화 확률 (PBO, CSCV): 거래일 %d일을 %d일씩 %d조각으로 나눠%s 반쪽 %d조각을 고르는 %s가지마다, "
+            "워크포워드와 같은 기준으로 고른 규칙이 나머지 반쪽에서 몇 등인지 봤습니다." % (
+                pb["sessions_used"], pb["block_sessions"], pb["blocks"],
+                (" (가장 오래된 %d일은 뺌)" % pb["dropped_oldest"]) if pb["dropped_oldest"] else "",
+                pb["blocks"] // 2, format(pb["combinations"], ",")))
+    skipped = pb["skipped_no_pick"] + pb["skipped_no_test_trades"]
+    if pb["pbo"] is None:
+        return [head, "   고를 규칙이 없거나 고른 규칙이 나머지 반쪽에서 거래가 없어 셀 수 있는 조합이 없었습니다."]
+    L = [head, "   고른 규칙이 나머지 반쪽에서 중간 이하였던 비율 (PBO) %s, 나머지 반쪽 평균 R 이 0 보다 작았던 비율 %s%s." % (
+        krx.pct_str(pb["pbo"], 0), krx.pct_str(pb["loss_share"], 0),
+        (" (조합 %s가지 중 %s가지는 고를 규칙이 없거나 확인 반쪽 거래가 없어 뺌)" % (
+            format(pb["combinations"], ","), format(skipped, ","))) if skipped else "")]
+    if pb["pbo"] >= 0.5:
+        L.append("   앞에서 잘된 규칙을 고르는 일이 중간보다 나은 규칙을 골라 주지 못했습니다. 고르기가 운에 가깝습니다.")
+    elif pb["pbo"] > 0.05:
+        L.append("   고른 규칙이 대체로 중간 위였지만, 논문이 흔한 기준으로 든 5% 보다 높아 과최적화를 배제할 수 없습니다.")
+    else:
+        L.append("   고른 규칙이 거의 늘 나머지 반쪽에서도 중간 위였습니다.")
+    if pb["loss_share"] >= 0.5:
+        # PBO 는 다른 규칙과 견준 순위다: 모두 잃는 규칙들 사이에서 덜 잃는 것을 꾸준히 골라도 낮게 나온다
+        L.append("   PBO 는 다른 규칙과 견준 순위입니다. 고른 규칙이 나머지 반쪽에서 잃은 조합이 절반 이상이면, 덜 잃는 "
+                 "규칙을 고른 것이지 남는 규칙을 고른 것이 아닙니다.")
+    return L
+
+
 # ---------------------------------------------------------------- 실험
 
 def experiment(sessions_by_symbol, grid, cost, train=120, test=20, min_trades=30, seed=19):
@@ -279,7 +384,8 @@ def experiment(sessions_by_symbol, grid, cost, train=120, test=20, min_trades=30
                     "ci": bootstrap(oos_nets, seed), "win_rate": round(sum(1 for x in oos_nets if x > 0) / float(len(oos)), 3)
                     if oos else None,
                     "chosen_train_avg_R_net": round(mean(chosen), 3) if chosen else None},
-            "costs": costs, "settings": {"train": train, "test": test, "min_trades": min_trades, "cost": cost}}
+            "costs": costs, "pbo": pbo_cscv(trades, dates, min_trades),
+            "settings": {"train": train, "test": test, "min_trades": min_trades, "cost": cost}}
 
 
 def verdict(res):
@@ -345,6 +451,8 @@ def report(res):
     if co["filter_on_trades"] and co["filter_off_trades"]:
         L.append("   비용 필터를 켠 규칙 %+.3f (%d건) / 끈 규칙 %+.3f (%d건)." % (
             co["filter_on_avg_R_net"], co["filter_on_trades"], co["filter_off_avg_R_net"], co["filter_off_trades"]))
+    if "pbo" in res:
+        L += [""] + pbo_lines(res["pbo"])
     L += ["", verdict(res), NOTE]
     return L
 
@@ -705,6 +813,8 @@ def main(argv=None):
             progress("진입가 아래 %g%% 손절 규칙 32개를 더해 80개 규칙을 시험합니다." % stop_pct)
         res = experiment(by, default_grid(stop_pct), cost, a.train, a.test, a.min_trades)
         res["verdict"] = verdict(res)
+        # 과최적화 확률 풀이 (숫자 줄 다음): 그림 화면은 이 글을 파일 그대로 옮긴다
+        res["pbo_text"] = " ".join(x.strip() for x in pbo_lines(res["pbo"])[1:]) if res.get("pbo") else None
         if a.write:
             krx.write_json(a.write, res)
         if a.json:

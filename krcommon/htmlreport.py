@@ -16,7 +16,8 @@
 화면은 그 값으로 합계·건수·비율·선택별 평균과 그림 제목만 만든다.
 표준 라이브러리만 쓰고 네트워크를 쓰지 않는다 (외부 글꼴·스크립트·이미지 없음). 그림은 SVG 이고,
 그림 묶음마다 바탕 숫자를 표로도 볼 수 있다. 파일 하나를 못 읽으면 그 부분만 빼고, 뺐다고 화면에 적는다.
-점·막대에 마우스를 올리거나 그림을 골라(Tab) 화살표 키를 누르면 숫자 상자가 뜬다. 컴퓨터가 어두운 화면이면 그림도 어둡게.
+점·막대에 마우스를 올리거나 그림을 골라(Tab) 화살표 키를 누르면 숫자 상자가 뜬다 (휴대폰은 누르면). 컴퓨터가 어두운
+화면이면 그림도 어둡게. 휴대폰에서는 그림을 줄이지 않고 옆으로 밀게 하고, 화면보다 넓은 그림 위에만 안내 줄을 붙인다.
 토스증권 시세로 만든 화면은 본인 매매 참고용이다: 공유하거나 게시하지 않는다 (화면 아래에도 적는다).
 site 는 demo.py 가 만든 합성 자료 폴더만 받는다: 데모 표시 파일이 없거나 파일 하나라도 합성 자료가 아니면 멈춘다.
 """
@@ -430,7 +431,7 @@ def replay_section(tm, fan_id):
             "모든 재생 기준: 목표 먼저 %s · 손절 먼저 %s · 둘 다 닿지 않음 %s. 비용 뺀 평균 %+.3fR.",
             "All replays: target first %s · stop first %s · neither %s. Average %+.3fR after costs.")
             % (pct(mc.get("p_target") or 0, 1), pct(mc.get("p_stop") or 0, 1), pct(mc.get("p_neither") or 0, 1),
-               float(mc.get("avg_R_net") or 0))))
+               float(mc.get("avg_R_net") or 0)) + same_bar_mc(mc)))
     if tm.get("verdict"):
         text = tm["verdict"]
         if _LANG[0] == "en" and tm.get("verdict_notes"):
@@ -455,6 +456,19 @@ def replay_section(tm, fan_id):
     out.append(block)
     out.append("</section>")
     return "".join(out)
+
+
+def same_bar_mc(mc):
+    """재생에서 한 5분봉이 손절과 목표에 다 닿은 비율 (타임머신은 손절로 센다). 예전 파일에는 없다."""
+    if "same_bar_stop" not in mc:
+        return ""
+    if not mc["same_bar_stop"]:
+        return tr(" 한 5분봉에서 손절과 목표가 다 닿은 재생은 없었습니다 (있으면 손절로 셉니다).",
+                  " No replay had one 5-minute bar touch both stop and target (such replays count as stops).")
+    return tr(" 한 5분봉에서 손절과 목표가 다 닿은 재생 %s 는 봉 안의 순서를 몰라 손절로 셌습니다. 모두 목표로 치면 목표 먼저 %s.",
+              " %s of replays had one 5-minute bar touch both stop and target; the order inside the bar is unknown, so "
+              "they count as stops. Counting them all as targets gives target first %s.") % (
+        pct(mc.get("p_same_bar") or 0, 1), pct((mc.get("p_target") or 0) + (mc.get("p_same_bar") or 0), 1))
 
 
 # ---------------------------------------------------------------- 그림: 같은 규칙을 지난 거래일에
@@ -1147,6 +1161,91 @@ def knobs_svg(groups):
     return "".join(s)
 
 
+def pbo_svg(pb):
+    """과최적화 확률 (CSCV): 조합마다 고른 규칙이 나머지 반쪽에서 놓인 순위, 10칸.
+    중간 이하는 회색, 위는 초록, 가운데 점선. 막대에 마우스를 올리면 조합 수."""
+    hist = pb.get("rank_hist") or []
+    total = sum(hist)
+    if len(hist) != 10 or not total:
+        return None
+    top = max(hist)
+    L, T, B, H = 46, 30, 52, 230
+    pw, ph = W - L - 12, H - T - B
+    slot = pw / 10.0
+    bw = slot * 0.72
+
+    def Y(v):
+        return T + ph * (1 - v / float(top))
+    sv = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (W, H, esc(tr(
+        "반쪽에서 고른 규칙이 나머지 반쪽에서 놓인 순위, 조합 수", "Where the rule picked on one half ranked on the other half, "
+        "number of splits")))]
+    for v in ticks(0, top, 4):
+        sv.append("<line x1='%d' x2='%d' y1='%.1f' y2='%.1f' stroke='%s'/>" % (L, L + pw, Y(v), Y(v), GRID))
+        sv.append(t(L - 6, Y(v) + 4, format(int(v), ","), 11, INK3, "end"))
+    for k, n in enumerate(hist):
+        x = L + slot * k + (slot - bw) / 2.0
+        if n:
+            tip = tr("나머지 반쪽 순위 %d~%d%%: 조합 %s가지 (%s)", "rank on the other half %d to %d%%: %s splits (%s)") % (
+                10 * k, 10 * (k + 1), format(n, ","), pct(n / float(total)))
+            sv.append("<rect x='%.1f' y='%.1f' width='%.1f' height='%.1f' rx='4' fill='%s'><title>%s</title></rect>"
+                      % (x, Y(n), bw, T + ph - Y(n), INK3 if k < 5 else ACC, esc(tip)))
+        sv.append(t(x + bw / 2.0, T + ph + 17, "%d~%d%%" % (10 * k, 10 * (k + 1)), 11, INK3, "middle"))
+    mid = L + pw / 2.0
+    sv.append("<line x1='%.1f' x2='%.1f' y1='%d' y2='%d' stroke='%s' stroke-width='1.5' stroke-dasharray='4 4'/>"
+              % (mid, mid, T - 10, T + ph, INK))
+    sv.append(t(mid, T - 16, tr("중간", "middle"), 12, INK, "middle", 700))
+    sv.append(t(L, T + ph + 40, tr("← 다른 규칙보다 못함 (PBO 에 셈)", "← worse than the other rules (counted in PBO)"),
+                12, INK2, "start"))
+    sv.append(t(L + pw, T + ph + 40, tr("다른 규칙보다 나음 →", "better than the other rules →"), 12, INK2, "end"))
+    sv.append("<line x1='%d' x2='%d' y1='%d' y2='%d' stroke='%s'/>" % (L, L + pw, T + ph, T + ph, LINE))
+    sv.append("</svg>")
+    return "".join(sv)
+
+
+def pbo_block(lab, variants=None):
+    """실험실의 과최적화 확률 (lab.json 의 pbo). 풀이 글은 lab.py 가 쓴 pbo_text 를 그대로 옮긴다."""
+    pb = lab.get("pbo") or {}
+    if pb.get("pbo") is None:
+        return ""
+    out = ["<h3>%s</h3>" % esc(tr("과최적화 확률 (PBO) %s: 반쪽에서 고른 규칙이 나머지 반쪽에서 중간 이하였던 비율",
+                                  "Probability of backtest overfitting (PBO) %s: how often the rule picked on one half "
+                                  "ranked at or below the middle on the other half") % pct(pb["pbo"]))]
+    out.append("<p class='sub'>%s</p>" % esc(tr(
+        "거래일 %s일을 %s일씩 %s조각으로 나누고, 반쪽 %s조각을 고르는 %s가지마다 워크포워드와 같은 기준 (거래 %s건 이상, "
+        "거래당 비용 뺀 평균 R 최대) 으로 규칙을 골라 나머지 반쪽에서 몇 등인지 봤습니다 (CSCV, Bailey 외 2017). "
+        "막대는 그 순위가 놓인 자리이고, 오른쪽일수록 다른 규칙보다 나았습니다.",
+        "%s sessions cut into %s chunks of %s; for each of the %s ways to take %s chunks as one half, the rule is picked "
+        "the way the walk-forward picks it (at least %s trades, highest average R after costs per trade) and ranked on the "
+        "other half (CSCV, Bailey et al. 2017). Bars show where that rank fell; further right is better than the other "
+        "rules.") % ((pb.get("sessions_used"), pb.get("block_sessions"), pb.get("blocks"), pb.get("blocks", 0) // 2,
+                      format(pb.get("combinations") or 0, ","), pb.get("min_trades")) if _LANG[0] != "en" else
+                     (pb.get("sessions_used"), pb.get("blocks"), pb.get("block_sessions"),
+                      format(pb.get("combinations") or 0, ","), pb.get("blocks", 0) // 2, pb.get("min_trades")))))
+    svg = pbo_svg(pb)
+    if svg:
+        out.append("<div class='chart'>%s</div>" % svg)
+    skipped = (pb.get("skipped_no_pick") or 0) + (pb.get("skipped_no_test_trades") or 0)
+    note = tr("고른 규칙의 나머지 반쪽 평균 R 이 0 보다 작았던 조합 %s.", "Splits where the picked rule lost on the other "
+              "half: %s.") % pct(pb["loss_share"])
+    if pb.get("dropped_oldest"):
+        note += tr(" 조각 크기를 맞추려고 가장 오래된 %d일은 뺐습니다.", " The oldest %d sessions were left out so the chunks "
+                   "are the same size.") % pb["dropped_oldest"]
+    if skipped:
+        note += tr(" 조합 %s가지는 고를 규칙이 없거나 확인 반쪽 거래가 없어 뺐습니다.", " %s splits were left out (no rule to "
+                   "pick, or no trades on the other half).") % format(skipped, ",")
+    out.append("<p class='note'>%s</p>" % esc(note))
+    if lab.get("pbo_text"):
+        out.append(quote(as_printed(("실험실이 쓴 과최적화 풀이", "The lab's note on overfitting")), lab["pbo_text"]))
+    hist = pb.get("rank_hist") or []
+    total = sum(hist)
+    if total:
+        out.append(details(tr("순위 10칸을 표로 보기", "See the 10 rank bins as a table"), table(
+            [tr("나머지 반쪽 순위", "Rank on the other half"), tr("조합", "Splits"), tr("비율", "Share")],
+            [("%d~%d%%" % (10 * k, 10 * (k + 1)), format(n, ","), pct(n / float(total))) for k, n in enumerate(hist)],
+            "num")))
+    return "".join(out)
+
+
 def lab_section(lab, head="h3"):
     oos, st = lab.get("oos") or {}, lab.get("settings") or {}
     table_ = lab.get("table") or []
@@ -1190,6 +1289,7 @@ def lab_section(lab, head="h3"):
             "Each round picks the best rule on the earlier sessions (hollow dot) and applies it only to the next "
             "sessions (filled dot). Rounds with only a few test trades swing a lot.")))
         out.append("<div class='chart'>%s</div>" % fsvg)
+    out.append(pbo_block(lab, variants))
     groups = knob_groups(table_)
     ksvg = knobs_svg(groups) if groups else None
     if ksvg:
@@ -1560,6 +1660,8 @@ def dark_svg_css():
     return "\n  ".join(rules)
 
 
+# 휴대폰 (폭 647px 이하): 그림은 글자가 읽히도록 600px 아래로 줄이지 않고 옆으로 민다. 화면보다 넓은 그림·표 위에만
+# 스크립트가 안내 줄 (.swipe) 을 붙인다. CSS 안에는 한국어를 쓰지 않는다 (영어판 쪽에 그대로 실린다).
 CSS = """
 :root { color-scheme: light dark; --bg: #fff; --ink: %(INK)s; --ink2: %(INK2)s; --ink3: %(INK3)s; --mark3: %(INK3)s;
         --line: %(LINE)s; --grid: %(GRID)s; --acc: %(ACC)s; --acc-bg: %(ACC_BG)s; --soft: #F5F5F5;
@@ -1634,6 +1736,11 @@ a { color: var(--acc); }
 .intro { margin: 16px 0 0; font-size: 14px; }
 .foot { margin-top: 40px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink3); }
 .foot p { margin: 4px 0; }
+.swipe { font-size: 12px; color: var(--ink3); margin: 6px 0 -2px; }
+@media (max-width: 647px) {
+  main { padding: 16px 16px 40px; }
+  .tip { white-space: normal; max-width: 260px; }
+}
 @media print { .top { -webkit-print-color-adjust: exact; print-color-adjust: exact; } details { display: none; } }
 """ % dict(INK=INK, INK2=INK2, INK3=INK3, LINE=LINE, GRID=GRID, ACC=ACC, ACC_BG=ACC_BG, FONT=FONT,
            BG_D=SURFACE_DARK, INK_D=DARK[INK], INK2_D=DARK[INK2], INK3_T=DARK_TEXT[INK3], INK3_D=DARK[INK3],
@@ -1663,10 +1770,11 @@ JS = """
       tip.appendChild(row('__MID__', fmt(b[1]) + ' ~ ' + fmt(b[3])));
       tip.appendChild(row('__P90__', fmt(b[0]) + ' ~ ' + fmt(b[4])));
       tip.hidden = false;
-      var box = svg.getBoundingClientRect(), px = box.width * x / svg.viewBox.baseVal.width;
+      var box = svg.getBoundingClientRect(), px = box.width * x / svg.viewBox.baseVal.width, wrap = svg.parentNode;
+      var v0 = wrap.scrollLeft, v1 = Math.min(box.width, v0 + wrap.clientWidth);
       var left = px + 12;
-      if (left + tip.offsetWidth > box.width) left = px - tip.offsetWidth - 12;
-      tip.style.left = Math.max(0, left) + 'px';
+      if (left + tip.offsetWidth > v1) left = px - tip.offsetWidth - 12;
+      tip.style.left = Math.max(v0, Math.min(left, v1 - tip.offsetWidth)) + 'px';
     }
     function hide() { xh.setAttribute('visibility', 'hidden'); tip.hidden = true; }
     hit.addEventListener('pointermove', function (e) {
@@ -1719,11 +1827,13 @@ JS = """
       tip.hidden = false;
       var r = svg.getBoundingClientRect(), vb = svg.viewBox.baseVal;
       var sx = r.width / vb.width, sy = r.height / vb.height;
+      var v0 = wrap.scrollLeft, v1 = Math.min(r.width, v0 + wrap.clientWidth);   // 옆으로 민 그림의 보이는 부분
       var left = (b.x + b.width) * sx + 10;
-      if (left + tip.offsetWidth > r.width) left = b.x * sx - tip.offsetWidth - 10;
+      if (left + tip.offsetWidth > v1) left = b.x * sx - tip.offsetWidth - 10;
+      left = Math.max(v0, Math.min(left, v1 - tip.offsetWidth));
       var top = b.y * sy - tip.offsetHeight - 8;
       if (top < 0) top = (b.y + b.height) * sy + 8;
-      tip.style.left = Math.max(0, left) + 'px';
+      tip.style.left = left + 'px';
       tip.style.top = top + 'px';
     }
     function hide() { hl.setAttribute('visibility', 'hidden'); tip.hidden = true; }
@@ -1760,6 +1870,27 @@ JS = """
       e.preventDefault();
     });
   });
+  // 화면보다 넓은 그림·표 (휴대폰) 위에만 안내 줄. 접힌 표는 펼칠 때, 화면을 돌리면 다시 잰다.
+  function swipeHints() {
+    var text = window.innerWidth < 648 ? '__SWIPE__' : '__SCROLL__';
+    document.querySelectorAll('.chart, .tw').forEach(function (box) {
+      var wide = box.clientWidth > 0 && box.scrollWidth > box.clientWidth + 1;
+      var prev = box.previousElementSibling, has = prev && prev.className === 'swipe';
+      if (wide && !has) {
+        var p = document.createElement('p');
+        p.className = 'swipe';
+        p.textContent = text;
+        box.parentNode.insertBefore(p, box);
+      } else if (wide) {
+        prev.textContent = text;
+      } else if (!wide && has) {
+        prev.parentNode.removeChild(prev);
+      }
+    });
+  }
+  swipeHints();
+  window.addEventListener('resize', swipeHints);
+  document.addEventListener('toggle', swipeHints, true);
 })();
 """
 
@@ -1782,7 +1913,10 @@ def page(title, head_line, body, sources, data_note, nav=None, intro=None):
                               % made)]
     js = JS
     for key, ko, en in (("__MEDIAN__", "중앙값", "median"), ("__MID__", "가운데 절반", "middle half"),
-                        ("__P90__", "90%", "90%")):
+                        ("__P90__", "90%", "90%"),
+                        ("__SWIPE__", "옆으로 밀거나 휴대폰을 가로로 돌리면 전체가 보입니다 →",
+                         "Swipe sideways, or turn the phone, to see all of it →"),
+                        ("__SCROLL__", "옆으로 밀면 나머지가 보입니다 →", "Scroll sideways to see the rest →")):
         js = js.replace(key, tr(ko, en))
     return ("<!DOCTYPE html>\n<html lang='%s'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width, initial-scale=1'>"

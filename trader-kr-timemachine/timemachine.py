@@ -183,6 +183,7 @@ def simulate(pool, entry, stop, target, k, last, replays=10000, seed=19, window=
     rng = random.Random(seed)
     choice = rng.choice
     outcomes, closes, paths = [], [], []
+    both = 0                                # 한 봉에서 손절과 목표가 다 닿은 재생 (손절로 셈)
     for n in range(replays):
         px = entry
         outcome = None
@@ -194,6 +195,7 @@ def simulate(pool, entry, stop, target, k, last, replays=10000, seed=19, window=
             if outcome is None:
                 if lo <= stop:
                     outcome = "stop"
+                    both += hi >= target
                 elif hi >= target:
                     outcome = "target"
             px = cl
@@ -234,6 +236,7 @@ def simulate(pool, entry, stop, target, k, last, replays=10000, seed=19, window=
         "replays": replays, "seed": seed, "window": window, "bars_left": last - k,
         "p_target": round(cnt["target"] / float(replays), 4), "p_stop": round(cnt["stop"] / float(replays), 4),
         "p_neither": round(cnt["close"] / float(replays), 4), "p_green": round(green / float(replays), 4),
+        "same_bar_stop": both, "p_same_bar": round(both / float(replays), 4),
         "median_close": round(pct(srt, 0.5), 1), "p5_close": round(pct(srt, 0.05), 1),
         "p95_close": round(pct(srt, 0.95), 1), "avg_R": round(statistics.mean(Rs), 3),
         "avg_R_net": round(statistics.mean(Rn), 3), "r_at_target": r_target,
@@ -272,7 +275,7 @@ def simulate_blocks(sessions, entry, stop, target, k, last, replays=10000, seed=
     rng = random.Random(seed)
     n_s = len(ratios)
     cnt = {"target": 0, "stop": 0, "close": 0}
-    green, Rs, Rn = 0, [], []
+    green, Rs, Rn, both = 0, [], [], 0
     for _ in range(replays):
         px, outcome, s = entry, None, 0
         for i in range(k + 1, last + 1):
@@ -283,6 +286,7 @@ def simulate_blocks(sessions, entry, stop, target, k, last, replays=10000, seed=
             if outcome is None:
                 if lo <= stop:
                     outcome = "stop"
+                    both += hi >= target
                 elif hi >= target:
                     outcome = "target"
             px = cl
@@ -296,6 +300,7 @@ def simulate_blocks(sessions, entry, stop, target, k, last, replays=10000, seed=
     return {"block": block, "replays": replays, "seed": seed,
             "p_target": round(cnt["target"] / float(replays), 4), "p_stop": round(cnt["stop"] / float(replays), 4),
             "p_neither": round(cnt["close"] / float(replays), 4), "p_green": round(green / float(replays), 4),
+            "same_bar_stop": both, "p_same_bar": round(both / float(replays), 4),
             "avg_R": round(statistics.mean(Rs), 3), "avg_R_net": round(statistics.mean(Rn), 3)}
 
 
@@ -553,6 +558,14 @@ def lean(mc):
     return share - even, share, even
 
 
+def lean_head(d, one_r):
+    if abs(d) < COIN_FLIP:
+        return "동전 던지기에 가깝습니다" if one_r else "본전에 가깝습니다"
+    if abs(d) < STRONG:
+        return "목표 쪽으로 기웁니다" if d > 0 else "손절 쪽으로 기웁니다"
+    return "목표 쪽으로 강하게 기웁니다" if d > 0 else "손절 쪽으로 강하게 기웁니다"
+
+
 def verdict(mc):
     pt, ps = mc["p_target"], mc["p_stop"]
     lv = lean(mc)
@@ -561,12 +574,7 @@ def verdict(mc):
     d, share, even = lv
     r = mc.get("r_at_target") or 1.0
     one_r = abs(r - 1.0) < 0.005
-    if abs(d) < COIN_FLIP:
-        head = "동전 던지기에 가깝습니다" if one_r else "본전에 가깝습니다"
-    elif abs(d) < STRONG:
-        head = "목표 쪽으로 기웁니다" if d > 0 else "손절 쪽으로 기웁니다"
-    else:
-        head = "목표 쪽으로 강하게 기웁니다" if d > 0 else "손절 쪽으로 강하게 기웁니다"
+    head = lean_head(d, one_r)
     odds = "목표 먼저 %.1f%%, 손절 먼저 %.1f%%" % (100 * pt, 100 * ps)
     if one_r:
         return "%s: %s." % (head, odds)
@@ -586,6 +594,17 @@ def verdict_notes(mc):
     if mc.get("avg_R_net") is not None and avg is not None and avg > 0 >= mc["avg_R_net"]:
         notes.append("비용을 빼면 평균 R 이 %+.3f 로 0 이하가 됩니다. 수수료와 거래세가 남는 몫을 다 먹습니다."
                      % mc["avg_R_net"])
+    pb = mc.get("p_same_bar") or 0
+    if lv is not None and pb > 0:
+        # 한 봉에서 둘 다 닿은 재생은 손절로 셌다. 모두 목표였다고 쳐도 판정이 같은지 본다
+        r = mc.get("r_at_target") or 1.0
+        one_r = abs(r - 1.0) < 0.005
+        alt = lean(dict(mc, p_target=mc["p_target"] + pb, p_stop=mc["p_stop"] - pb))
+        now_head, alt_head = lean_head(lv[0], one_r), lean_head(alt[0], one_r)
+        if alt_head != now_head:
+            notes.append("한 5분봉에서 손절과 목표가 다 닿아 손절로 센 재생 %.1f%% 를 모두 목표로 치면 판정이 '%s' 로 "
+                         "바뀝니다. 재생은 봉 안의 순서를 모르니 이 판정은 손절을 먼저 보는 가정에 기댑니다."
+                         % (100 * pb, alt_head))
     return notes
 
 
@@ -729,13 +748,22 @@ def report(doc):
         "  평균 R: %+.3f (R = 주당 위험 %s원. 목표 %+gR, 손절 -1R). 비용 뺀 평균 R: %+.3f (수수료 %s, 매도세 %s)."
         % (m["avg_R"], p(pl["risk_per_share"]), m["r_at_target"], m["avg_R_net"],
            krx.pct_str(m["commission_rate"], 3), krx.pct_str(m["sell_tax_rate"], 2)),
-        "",
     ]
+    if "same_bar_stop" in m:
+        if m["same_bar_stop"]:
+            lines.append("  한 5분봉에서 손절과 목표가 다 닿은 재생 %s번 (%s): 봉 안의 순서를 몰라 손절로 셌습니다. "
+                         "모두 목표로 치면 목표 먼저 %s." % ("{:,}".format(m["same_bar_stop"]), pc(m["p_same_bar"]),
+                                                       pc(m["p_target"] + m["p_same_bar"])))
+        else:
+            lines.append("  한 5분봉에서 손절과 목표가 다 닿은 재생은 없었습니다 (있으면 손절로 셉니다).")
+    lines.append("")
     b = doc.get("blocks")
     if b:
         lines += ["30분 묶음 재생 (같은 거래일 봉 %d개씩 이어 붙임, 변동성 군집과 짧은 추세를 남김):" % b["block"],
-                  "  목표 먼저 %s, 손절 먼저 %s, 둘 다 아님 %s. 평균 R %+.3f, 비용 뺀 평균 R %+.3f."
-                  % (pc(b["p_target"]), pc(b["p_stop"]), pc(b["p_neither"]), b["avg_R"], b["avg_R_net"]), ""]
+                  "  목표 먼저 %s, 손절 먼저 %s, 둘 다 아님 %s. 평균 R %+.3f, 비용 뺀 평균 R %+.3f.%s"
+                  % (pc(b["p_target"]), pc(b["p_stop"]), pc(b["p_neither"]), b["avg_R"], b["avg_R_net"],
+                     (" 한 봉에서 둘 다 닿아 손절로 센 재생 %s." % pc(b["p_same_bar"])) if b.get("same_bar_stop") else ""),
+                  ""]
     if h.get("rule"):
         ru = h["rule"]
         sw = {"or_mid": "시가 범위 중간값", "or_low": "시가 범위 저가"}.get(ru["stop_rule"],
