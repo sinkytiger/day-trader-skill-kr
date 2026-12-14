@@ -35,7 +35,19 @@
      비율은 고른 규칙의 나머지 반쪽 평균 R 이 0 보다 작았던 조합의 비율이다. 고를 규칙이 없거나 고른 규칙이
      나머지 반쪽에서 거래가 없는 조합은 세지 않고 그 수를 적는다. 워크포워드와 따로 보는 참고 지표이고 판정
      문장은 바꾸지 않는다.
-  5. 미래 검증 (forward): 규칙 하나와 종목·비용을 잠그고, 잠근 날 뒤의 거래일에만 같은 체결 계산을
+  5. 여러 번 고른 것을 감안한 샤프 (DSR): Bailey, López de Prado, "The Deflated Sharpe Ratio", Journal of
+     Portfolio Management 40(5), 2014 의 식 (1), (2), (9). 규칙마다 거래일별 비용 뺀 R 을 더한 줄 (거래 없는 날
+     0) 의 샤프 (평균 / 표본 표준편차, 거래일당) 를 낸다. 샤프가 가장 높은 규칙을 고르고, 규칙 M 개 (샤프를 낼 수
+     있는 것) 의 샤프 분산 V 로 실력이 없어도 기대되는 최고 샤프 SR0 = sqrt(V) ((1-g) Z^-1(1-1/M) + g Z^-1(1-1/(Me)))
+     (g 는 오일러-마스케로니 상수) 를 낸다. DSR = Z((SR - SR0) sqrt(T-1) / sqrt(1 - 왜도 SR + (첨도-1)/4 SR^2)) 는
+     그 규칙의 참 샤프가 0 보다 클 확률이다 (T 거래일, 왜도·첨도는 고른 규칙의 거래일별 줄의 치우침과 꼬리, 정규분포면 0·3).
+     SR0 는 규칙이 서로 독립이라고 친 값이다. 규칙끼리 닮으면 (평균 상관이 양수면) 독립 시도는 M 보다 적어,
+     거래일별 줄의 평균 상관 r 로 N = r + (1-r) M (식 9, 1 ~ M 으로 자름) 도 낸다. M 을 쓰면 기대 최댓값을 크게
+     잡으므로 (부록 A.3) M 을 쓴 DSR 이 같거나 더 보수적이다. 거래일이 M(M-1)/2 보다 적으면 상관 행렬이 수치적으로
+     불안정해 평균 상관 추정이 무의미할 수 있다고 적는다 (부록 A.3).
+     워크포워드는 거래당 평균 R 로 고르고 여기서는 샤프로 고르므로 고른 규칙이 다를 수 있다. 참고 지표이고
+     판정 문장은 바꾸지 않는다.
+  6. 미래 검증 (forward): 규칙 하나와 종목·비용을 잠그고, 잠근 날 뒤의 거래일에만 같은 체결 계산을
      적용한다. 판정은 처음 --judge-trades 건(기본 200)으로 한 번만: 그 비용 뺀 평균 R 의 95% 구간
      아래쪽이 0보다 크면 넘음. 잠근 파일이나 체결 계산(run_rule)이 바뀌면 update 를 멈춘다.
 
@@ -314,6 +326,144 @@ def pbo_lines(pb):
     return L
 
 
+EULER_GAMMA = 0.5772156649015329          # 오일러-마스케로니 상수
+DSR_LEVEL = 0.95                          # 논문 예시가 쓴 기준
+DSR_MIN_SESSIONS = 10
+YEAR_SESSIONS = 250
+
+
+def session_series(rows, dates):
+    """규칙 하나의 거래일별 비용 뺀 R 합 (거래 없는 날 0), dates 순서."""
+    by = dict.fromkeys(dates, 0.0)
+    for x in rows:
+        if x["date"] in by:
+            by[x["date"]] += x["R_net"]
+    return [by[d] for d in dates]
+
+
+def sharpe(xs):
+    """평균 / 표본 표준편차. 2개 미만이거나 흔들림이 없으면 None."""
+    if len(xs) < 2:
+        return None
+    sd = statistics.stdev(xs)
+    return statistics.mean(xs) / sd if sd > 0 else None
+
+
+def skew_kurt(xs):
+    """왜도와 첨도 (적률, 정규분포면 0 과 3)."""
+    n = float(len(xs))
+    m = sum(xs) / n
+    m2 = sum((x - m) ** 2 for x in xs) / n
+    m3 = sum((x - m) ** 3 for x in xs) / n
+    m4 = sum((x - m) ** 4 for x in xs) / n
+    return m3 / m2 ** 1.5, m4 / m2 ** 2
+
+
+def expected_max_sharpe(var, n):
+    """실력이 없어도 독립 시도 n 개 중 가장 높은 샤프의 기대값 (식 1, 평균 0). n < 2 면 고른 몫이 없어 0."""
+    if n < 2 or var <= 0:
+        return 0.0
+    z = statistics.NormalDist().inv_cdf
+    return math.sqrt(var) * ((1 - EULER_GAMMA) * z(1 - 1.0 / n) + EULER_GAMMA * z(1 - 1.0 / (n * math.e)))
+
+
+def prob_sharpe(sr, ref, T, skew, kurt):
+    """참 샤프가 ref 보다 클 확률 (PSR). 분모가 0 이하이면 None."""
+    d = 1 - skew * sr + (kurt - 1) / 4.0 * sr * sr
+    if T < 2 or d <= 0:
+        return None
+    return statistics.NormalDist().cdf((sr - ref) * math.sqrt(T - 1) / math.sqrt(d))
+
+
+def avg_corr(series):
+    """같은 가중 평균 상관 (식 8): 서로 다른 두 줄의 상관을 모두 평균."""
+    cols = []
+    for xs in series:
+        m = sum(xs) / float(len(xs))
+        d = [x - m for x in xs]
+        s = math.sqrt(sum(v * v for v in d))
+        cols.append([v / s for v in d])
+    tot, k = 0.0, 0
+    for i in range(len(cols)):
+        for j in range(i + 1, len(cols)):
+            tot += sum(a * b for a, b in zip(cols[i], cols[j]))
+            k += 1
+    return tot / k if k else None
+
+
+def deflated_sharpe(trades, dates, names):
+    """여러 번 고른 것을 감안한 샤프 (DSR). trades: 규칙마다 거래 목록 (date, R_net), dates: 거래일, names: 규칙 이름.
+    샤프를 낼 수 있는 규칙이 2개 미만이거나 거래일이 DSR_MIN_SESSIONS 보다 적으면 None."""
+    T = len(dates)
+    if T < DSR_MIN_SESSIONS:
+        return None
+    series = [session_series(rs, dates) for rs in trades]
+    srs = [(i, sharpe(xs)) for i, xs in enumerate(series)]
+    srs = [(i, s) for i, s in srs if s is not None]
+    M = len(srs)
+    if M < 2:
+        return None
+    var = statistics.variance([s for _, s in srs])
+    best, best_sr = srs[0]
+    for i, s in srs[1:]:
+        if s > best_sr:                     # 같으면 앞 규칙
+            best, best_sr = i, s
+    skew, kurt = skew_kurt(series[best])
+    sr0 = expected_max_sharpe(var, M)
+    rho = avg_corr([series[i] for i, _ in srs])
+    n_hat = min(float(M), max(1.0, rho + (1 - rho) * M))
+    sr0_hat = expected_max_sharpe(var, n_hat)
+    dsr, dsr_hat = prob_sharpe(best_sr, sr0, T, skew, kurt), prob_sharpe(best_sr, sr0_hat, T, skew, kurt)
+    return {"method": "Deflated Sharpe Ratio (Bailey, López de Prado 2014)", "sessions": T, "rules": len(trades),
+            "rules_with_sharpe": M, "best_rule": names[best], "best_trades": len(trades[best]),
+            "best_sharpe": round(best_sr, 4), "best_sharpe_year": round(best_sr * math.sqrt(YEAR_SESSIONS), 3),
+            "skew": round(skew, 3), "kurt": round(kurt, 3), "sharpe_var": round(var, 6), "sr0": round(sr0, 4),
+            "dsr": round(dsr, 4) if dsr is not None else None, "level": DSR_LEVEL,
+            "avg_corr": round(rho, 3), "implied_trials": round(n_hat, 1), "sr0_implied": round(sr0_hat, 4),
+            "dsr_implied": round(dsr_hat, 4) if dsr_hat is not None else None,
+            "corr_unstable": T < M * (M - 1) / 2.0,
+            "sharpes": [{"rule": names[i], "sharpe": round(s, 4), "trades": len(trades[i])} for i, s in srs]}
+
+
+def dsr_lines(ds):
+    if not ds:
+        return ["5. 여러 번 고른 것을 감안한 샤프 (DSR): 거래일이 %d일보다 적거나 샤프를 낼 수 있는 규칙이 2개 미만이라 "
+                "계산하지 않았습니다." % DSR_MIN_SESSIONS]
+    M = ds["rules_with_sharpe"]
+    head = ("5. 여러 번 고른 것을 감안한 샤프 (DSR, Bailey·López de Prado 2014): 규칙마다 거래일별 비용 뺀 R 을 더해 "
+            "거래일 %d일의 샤프 (평균 / 표준편차, 거래일당) 를 냈습니다%s." % (
+                ds["sessions"], (" (거래가 없어 샤프를 못 낸 규칙 %d개는 뺌)" % (ds["rules"] - M)) if ds["rules"] > M else ""))
+    L = [head, "   샤프가 가장 높은 규칙은 %s 입니다: 거래일당 %+.3f (1년 %d거래일로 치면 %+.2f), 거래 %d건." % (
+        ds["best_rule"], ds["best_sharpe"], YEAR_SESSIONS, ds["best_sharpe_year"], ds["best_trades"])]
+    if ds["dsr"] is None:
+        L.append("   이 규칙의 거래일별 성적이 너무 치우쳐 (왜도 %.2f, 첨도 %.2f) 확률을 계산하지 못했습니다." % (ds["skew"], ds["kurt"]))
+        return L
+    L.append("   규칙 %d개가 서로 독립이라면 실력이 없어도 가장 높은 샤프는 %+.3f 쯤 나옵니다 (규칙들 샤프의 분산과 시도 수로 "
+             "낸 기대 최댓값. 규칙끼리 닮으면 실제 기대값은 이보다 낮아 보수적인 값입니다). 이것과 거래일 수, 성적의 치우침과 "
+             "꼬리 (왜도 %.2f, 첨도 %.2f) 를 감안하면 이 규칙의 참 샤프가 0 보다 클 확률 (DSR) 은 %s 입니다." % (
+                 M, ds["sr0"], ds["skew"], ds["kurt"], krx.pct_str(ds["dsr"], 1)))
+    if ds["best_sharpe"] <= 0:
+        L.append("   가장 높은 샤프도 0 이하라, 여러 번 고른 것을 감안하기 전에 이미 남는 규칙이 없습니다.")
+    elif ds["dsr"] >= ds["level"]:
+        L.append("   논문 예시의 기준 95% 를 넘습니다. 그래도 고른 뒤의 성적 (워크포워드, 미래 검증) 으로 다시 확인하세요.")
+    else:
+        L.append("   논문 예시의 기준 95% 에 못 미칩니다. 여러 번 고른 몫, 거래일 수, 성적의 치우침과 꼬리를 함께 감안하면 "
+                 "가장 좋아 보이는 규칙도 참 샤프가 0 보다 크다고 말할 수 없습니다.")
+    if ds["dsr_implied"] is not None:
+        tail = (" 이 수로 낸 DSR 은 %s 입니다." % krx.pct_str(ds["dsr_implied"], 1))
+        if ds["corr_unstable"]:
+            tail += (" 다만 거래일 (%d일) 이 규칙 쌍의 수 (%s) 보다 적습니다. 논문은 이럴 때 상관 행렬이 수치적으로 "
+                     "불안정해 평균 상관을 추정하는 것이 무의미하다고 적었으니, 규칙 %d개를 그대로 쓴 위의 값을 기준으로 봅니다." % (
+                         ds["sessions"], format(M * (M - 1) // 2, ","), M))
+        else:
+            tail += " 규칙 %d개를 그대로 쓴 위의 값이 같거나 더 보수적입니다." % M
+        L.append("   규칙끼리 닮아 거래일별 성적의 평균 상관이 %.2f 입니다. 논문 식 (9) 로 독립 시도 수를 어림하면 약 %.1f개이고,"
+                 "%s" % (ds["avg_corr"], ds["implied_trials"], tail))
+    L.append("   워크포워드는 거래당 평균 R 로, 여기서는 샤프로 고르므로 고른 규칙이 다를 수 있습니다. 판정 문장은 바꾸지 "
+             "않습니다.")
+    return L
+
+
 # ---------------------------------------------------------------- 실험
 
 def experiment(sessions_by_symbol, grid, cost, train=120, test=20, min_trades=30, seed=19):
@@ -385,6 +535,7 @@ def experiment(sessions_by_symbol, grid, cost, train=120, test=20, min_trades=30
                     if oos else None,
                     "chosen_train_avg_R_net": round(mean(chosen), 3) if chosen else None},
             "costs": costs, "pbo": pbo_cscv(trades, dates, min_trades),
+            "dsr": deflated_sharpe(trades, dates, [name(v) for v in grid]),
             "settings": {"train": train, "test": test, "min_trades": min_trades, "cost": cost}}
 
 
@@ -453,6 +604,8 @@ def report(res):
             co["filter_on_avg_R_net"], co["filter_on_trades"], co["filter_off_avg_R_net"], co["filter_off_trades"]))
     if "pbo" in res:
         L += [""] + pbo_lines(res["pbo"])
+    if "dsr" in res:
+        L += [""] + dsr_lines(res["dsr"])
     L += ["", verdict(res), NOTE]
     return L
 
@@ -815,6 +968,7 @@ def main(argv=None):
         res["verdict"] = verdict(res)
         # 과최적화 확률 풀이 (숫자 줄 다음): 그림 화면은 이 글을 파일 그대로 옮긴다
         res["pbo_text"] = " ".join(x.strip() for x in pbo_lines(res["pbo"])[1:]) if res.get("pbo") else None
+        res["dsr_text"] = " ".join(x.strip() for x in dsr_lines(res["dsr"])[1:]) if res.get("dsr") else None
         if a.write:
             krx.write_json(a.write, res)
         if a.json:

@@ -159,7 +159,8 @@ class FromDemo(unittest.TestCase):
         self.assertIn(htmlreport.esc(htmlreport.NOTE_TOSS), page)       # 본인 쪽: 공유 말라는 문구
         self.assertNotIn(htmlreport.NOTE_SYNTH, page)
         en = htmlreport.english(htmlreport.lab_page, self.k("lab.json"), d)
-        self.assertEqual(korean_left(en, [low["verdict_text"], syn["verdict_text"], lab["verdict"], lab["pbo_text"]]), [])
+        self.assertEqual(korean_left(en, [low["verdict_text"], syn["verdict_text"], lab["verdict"], lab["pbo_text"],
+                                              lab["dsr_text"]]), [])
         self.assertIn("ORB15 low-stop 1.5R", en)
 
     def test_lab_command_needs_a_lab_file_or_a_lock(self):
@@ -256,7 +257,7 @@ class FromDemo(unittest.TestCase):
             res = rk["results"][0]
             allowed += res["info"] + res["warnings"] + res["reasons"]
         lab = read(self.k("lab.json"))
-        allowed += [lab["verdict"], lab["pbo_text"]]                 # 실험실 판정과 과최적화 풀이 (파일 그대로)
+        allowed += [lab["verdict"], lab["pbo_text"], lab["dsr_text"]]   # 실험실 판정, 과최적화·샤프 풀이 (파일 그대로)
         return allowed
 
     def test_time_machine_counts_same_bar_replays(self):
@@ -370,6 +371,16 @@ class FromDemo(unittest.TestCase):
         self.assertIn("Probability of backtest overfitting (PBO) %s" % htmlreport.pct(pb["pbo"]), en)
         self.assertEqual(htmlreport.pbo_svg(pb).count("<rect"), sum(1 for n in pb["rank_hist"] if n))
         self.assertEqual(htmlreport.pbo_block({}), "")                # pbo 가 없는 예전 lab.json
+        ds = lab["dsr"]                                              # 여러 번 고른 것을 감안한 샤프: 글은 lab.json 그대로
+        self.assertIn("여러 번 고른 것을 감안한 샤프 (DSR) %s" % htmlreport.pct(ds["dsr"], 1), ko)
+        self.assertIn(htmlreport.esc(lab["dsr_text"]), ko)
+        self.assertIn("Deflated Sharpe ratio (DSR) %s" % htmlreport.pct(ds["dsr"], 1), en)
+        self.assertEqual(htmlreport.dsr_svg(ds).count("<circle"), len(ds["sharpes"]))   # 점 하나가 규칙 하나
+        self.assertEqual(htmlreport.dsr_svg(ds).count("fill='%s'" % htmlreport.ACC), 1)   # 초록 점은 가장 높은 규칙 하나
+        self.assertIn("SR0 %+.3f" % ds["sr0"], ko)
+        self.assertIn(htmlreport.esc(ds["best_rule"]) + " (가장 높음)", ko)
+        self.assertIn(" (highest)", en)
+        self.assertEqual(htmlreport.dsr_block({}), "")                # dsr 가 없는 예전 lab.json
         self.assertIn(htmlreport.NOTE_SYNTH, ko)
         self.assertNotIn(htmlreport.NOTE_TOSS, ko)
         self.assertIn("forward/%s.json" % demo.FORWARD, ko)       # 출처 줄은 데모 폴더 기준

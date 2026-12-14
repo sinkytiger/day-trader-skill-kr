@@ -1,8 +1,10 @@
 import contextlib
 import io
 import json
+import math
 import os
 import shutil
+import statistics
 import tempfile
 import unittest
 
@@ -348,6 +350,87 @@ class Overfitting(unittest.TestCase):
         self.assertTrue(any(x.startswith("4. 과최적화 확률 (PBO, CSCV)") for x in text))
         self.assertLess(next(i for i, x in enumerate(text) if x.startswith("4.")),
                         next(i for i, x in enumerate(text) if x.startswith("고른 규칙의 시험 기간 성적")))
+
+
+class DeflatedSharpe(unittest.TestCase):
+    """여러 번 고른 것을 감안한 샤프 (Bailey, López de Prado 2014)."""
+    days, rules = staticmethod(Overfitting.days), staticmethod(Overfitting.rules)
+
+    def test_the_papers_worked_example(self):
+        """논문 10쪽: N=100, V=1/(2*250), T=1250, SR=2.5/sqrt(250), 왜도 -3, 첨도 10 -> SR0 0.1132, DSR 0.9004.
+        N=46 이면 0.9505, 정규분포 (0, 3) 에 N=88 이면 0.9505."""
+        sr, var = 2.5 / math.sqrt(250), 1 / (2 * 250.0)
+        sr0 = lab.expected_max_sharpe(var, 100)
+        self.assertEqual(round(sr0, 4), 0.1132)
+        self.assertEqual(round(lab.prob_sharpe(sr, sr0, 1250, -3, 10), 4), 0.9004)
+        self.assertEqual(round(lab.prob_sharpe(sr, lab.expected_max_sharpe(var, 46), 1250, -3, 10), 4), 0.9505)
+        self.assertEqual(round(lab.prob_sharpe(sr, lab.expected_max_sharpe(var, 88), 1250, 0, 3), 4), 0.9505)
+
+    def test_more_tries_raise_the_bar(self):
+        bars = [lab.expected_max_sharpe(0.01, n) for n in (2, 10, 48, 1000)]
+        self.assertEqual(bars, sorted(bars))
+        self.assertEqual((lab.expected_max_sharpe(0.01, 1), lab.expected_max_sharpe(0.0, 48)), (0.0, 0.0))
+        self.assertIsNone(lab.prob_sharpe(1.0, 0.0, 100, 10, 3))   # 분모 1 - 10 + 0.5 < 0
+        self.assertIsNone(lab.prob_sharpe(0.1, 0.0, 1, 0, 3))
+
+    def test_hand_counted_case(self):
+        """규칙 0: 40일 중 짝수 날 +1, 홀수 날 -0.5. 규칙 1: 같은 줄. 규칙 2: 거래 없음 (뺌).
+        규칙 3: 하루 두 번 거래해 반씩 (거래일별로 더하면 규칙 0 과 같다).
+        평균 0.25, 표본 표준편차 0.75 sqrt(40/39), 왜도 0, 첨도 1. 샤프가 모두 같아 분산 0 -> SR0 0,
+        상관 1 -> 독립 시도 1. DSR = Z(SR sqrt(39) / sqrt(1 + 0 SR^2))."""
+        d = self.days(40)
+        trades = self.rules(d, lambda i: 1.0 if i % 2 == 0 else -0.5, lambda i: 1.0 if i % 2 == 0 else -0.5)
+        trades.append([])
+        trades.append([{"date": x, "R_net": (0.5 if i % 2 == 0 else -0.25)} for i, x in enumerate(d) for _ in (0, 1)])
+        ds = lab.deflated_sharpe(trades, d, ["a", "b", "c", "d"])
+        sr = 0.25 / (0.75 * math.sqrt(40 / 39.0))
+        self.assertEqual((ds["rules"], ds["rules_with_sharpe"], ds["best_rule"], ds["best_trades"]), (4, 3, "a", 40))
+        self.assertEqual(ds["best_sharpe"], round(sr, 4))
+        self.assertEqual([x["rule"] for x in ds["sharpes"]], ["a", "b", "d"])
+        self.assertEqual({x["sharpe"] for x in ds["sharpes"]}, {round(sr, 4)})
+        self.assertEqual((ds["skew"], ds["kurt"], ds["sr0"], ds["avg_corr"], ds["implied_trials"]), (0.0, 1.0, 0.0, 1.0, 1.0))
+        self.assertEqual(ds["dsr"], round(statistics.NormalDist().cdf(sr * math.sqrt(39)), 4))
+        self.assertEqual(ds["best_sharpe_year"], round(sr * math.sqrt(250), 3))
+        self.assertTrue(ds["corr_unstable"] is False)            # 40일 >= 3 x 2 / 2
+        self.assertIn("규칙 3개를 그대로 쓴 위의 값이 같거나 더 보수적입니다", " ".join(lab.dsr_lines(ds)))
+
+    def test_texts(self):
+        d = self.days(60)
+        strong = self.rules(d, lambda i: 1.0 if i % 4 else -0.5, lambda i: ((i * 7) % 5 - 2) * 0.1,
+                            lambda i: ((i * 3) % 7 - 3) * 0.1)
+        ds = lab.deflated_sharpe(strong, d, ["a", "b", "c"])
+        self.assertEqual(ds["best_rule"], "a")
+        self.assertGreaterEqual(ds["dsr"], 0.95)
+        self.assertIn("기준 95% 를 넘습니다", " ".join(lab.dsr_lines(ds)))
+        losing = self.rules(d, lambda i: -1.0 if i % 4 else 0.5, lambda i: -0.5 if i % 3 else 0.2)
+        ds = lab.deflated_sharpe(losing, d, ["a", "b"])
+        self.assertLess(ds["best_sharpe"], 0)
+        self.assertIn("이미 남는 규칙이 없습니다", " ".join(lab.dsr_lines(ds)))
+
+    def test_not_computed(self):
+        d = self.days(9)
+        self.assertIsNone(lab.deflated_sharpe(self.rules(d, lambda i: i % 2, lambda i: i % 3), d, ["a", "b"]))
+        d = self.days(30)
+        self.assertIsNone(lab.deflated_sharpe(self.rules(d, lambda i: i % 2, lambda i: 0.0), d, ["a", "b"]))  # 샤프 1개
+        self.assertIn("계산하지 않았습니다", lab.dsr_lines(None)[0])
+
+    def test_on_the_demo_grid(self):
+        by = {"SYN001": lab.full_sessions(synth.make_history()), "SYN002": lab.full_sessions(second_symbol())}
+        res = lab.experiment(by, lab.default_grid(), COST, train=30, test=10, min_trades=10)
+        ds = res["dsr"]
+        self.assertEqual((ds["sessions"], ds["rules"]), (res["sessions"], 48))
+        self.assertEqual(ds["rules_with_sharpe"], len(ds["sharpes"]))
+        self.assertEqual(ds["rules_with_sharpe"], sum(1 for r in res["table"] if r["trades"]))
+        self.assertEqual(ds["best_sharpe"], max(x["sharpe"] for x in ds["sharpes"]))
+        self.assertEqual(next(x["trades"] for x in ds["sharpes"] if x["rule"] == ds["best_rule"]),
+                         next(r["trades"] for r in res["table"] if r["rule"] == ds["best_rule"]))
+        self.assertTrue(0 <= ds["dsr"] <= ds["dsr_implied"] <= 1)    # 시도 수 M 을 쓴 쪽이 더 보수적
+        self.assertLessEqual(ds["implied_trials"], ds["rules_with_sharpe"])
+        self.assertIs(ds["corr_unstable"], ds["sessions"] < ds["rules_with_sharpe"] * (ds["rules_with_sharpe"] - 1) / 2.0)
+        text = lab.report(res)
+        five = next(i for i, x in enumerate(text) if x.startswith("5. 여러 번 고른 것을 감안한 샤프 (DSR"))
+        self.assertLess(next(i for i, x in enumerate(text) if x.startswith("4.")), five)
+        self.assertLess(five, next(i for i, x in enumerate(text) if x.startswith("고른 규칙의 시험 기간 성적")))
         self.assertNotIn("과최적화", lab.verdict(res))       # 판정 문장은 그대로
 
 

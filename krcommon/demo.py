@@ -278,6 +278,12 @@ def en_summary(folder, key):
                      % (format(pb["counted"], ","), pct(pb["pbo"], 0), pct(pb["loss_share"], 0)))
             if pb["loss_share"] >= 0.5:
                 text += " Ranking above the middle is not the same as making money."
+        ds = L.get("dsr") or {}
+        if ds.get("dsr") is not None:
+            text += (" Deflated Sharpe ratio: the best of %d rules had a Sharpe of %+.3f per session, against %+.3f "
+                     "expected from the best of %d independent rules with no skill; the chance its true Sharpe is above zero is %s."
+                     % (ds["rules_with_sharpe"], ds["best_sharpe"], ds["sr0"], ds["rules_with_sharpe"],
+                        pct(ds["dsr"], 1)))
         return text
     if key == "forward":
         F = read(folder, os.path.join("forward", FORWARD + ".json"))

@@ -1247,6 +1247,131 @@ def pbo_block(lab, variants=None):
     return "".join(out)
 
 
+YEAR_SESSIONS = 250
+
+
+def dsr_svg(ds, variants=None):
+    """여러 번 고른 것을 감안한 샤프 (DSR): 규칙마다 거래일당 샤프 (회색 점), 가장 높은 규칙 (초록 점),
+    실력이 없어도 기대되는 최고 샤프 SR0 (초록 선), 0 (점선). 점에 마우스를 올리면 규칙과 샤프."""
+    rows = ds.get("sharpes") or []
+    if not rows or ds.get("sr0") is None or ds.get("best_sharpe") is None:
+        return None
+    best, sr0 = ds["best_sharpe"], ds["sr0"]
+    lo, hi = r_range([r["sharpe"] for r in rows] + [sr0])
+    L, Rm = 12, 12
+    pw = W - L - Rm
+
+    def X(v):
+        return L + pw * (v - lo) / float(hi - lo)
+
+    def halo(svg_text):
+        # 0 점선·SR0 선을 지나는 글자 뒤에 바탕색 테두리 (어두운 화면에서는 #fff 가 바탕색으로 바뀐다)
+        return svg_text.replace("<text ", "<text stroke='#fff' stroke-width='5' stroke-linejoin='round' paint-order='stroke' ", 1)
+    picked = next((i for i, r in enumerate(rows) if r["rule"] == ds.get("best_rule")), None)
+    placed, levels = [], {}
+    for i in sorted(range(len(rows)), key=lambda i: rows[i]["sharpe"]):
+        if i == picked:
+            continue
+        level = 0
+        while any(abs(X(rows[i]["sharpe"]) - X(u)) < 10 and lv == level for u, lv in placed):
+            level += 1
+        placed.append((rows[i]["sharpe"], level))
+        levels[i] = level
+    step = 10
+    yb = 78 + step * max([lv for _, lv in placed] or [0])
+    axis = yb + 86
+    H = axis + 40
+    s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (W, H, esc(tr(
+        "규칙별 거래일당 샤프와 실력이 없어도 기대되는 최고 샤프", "Sharpe per session for each rule, and the highest Sharpe "
+        "expected with no skill")))]
+    zero_axis(s, X, lo, hi, 26, axis, axis + 18)
+    s.append(t(L, 16, tr("규칙 %d개의 거래일당 샤프 (점 하나가 규칙 하나)", "Sharpe per session, %d rules (one dot per rule)")
+               % len(rows), 13, INK, "start", 700))
+    s.append("<line x1='%.1f' x2='%.1f' y1='30' y2='%d' stroke='%s' stroke-width='2'/>" % (X(sr0), X(sr0), axis, ACC))
+    right = X(sr0) > L + pw * 0.6
+    s.append(halo(t(X(sr0) + (-8 if right else 8), 44, tr("실력이 없어도 기대되는 최고 SR0 %+.3f", "highest expected with no "
+               "skill, SR0 %+.3f") % sr0, 12, INK, "end" if right else "start", 700)))
+    for i, r in enumerate(rows):
+        if i == picked:
+            continue
+        s.append("<circle cx='%.1f' cy='%.1f' r='4.5' fill='%s' stroke='#fff' stroke-width='1.5'><title>%s</title></circle>"
+                 % (X(r["sharpe"]), yb - levels[i] * step, INK3, esc(tr("%s: %+.3f (거래 %d건)", "%s: %+.3f "
+                    "(%d trades)") % (rule_name(r["rule"], variants), r["sharpe"], r.get("trades") or 0))))
+    xb = X(best)
+    s.append("<circle cx='%.1f' cy='%d' r='7' fill='%s' stroke='#fff' stroke-width='2'><title>%s</title></circle>"
+             % (xb, yb, ACC, esc(tr("%s: %+.3f (거래 %d건, 가장 높음)", "%s: %+.3f (%d trades, the highest)") % (
+                 rule_name(ds.get("best_rule"), variants), best, ds.get("best_trades") or 0))))
+    left_side = xb > L + pw * 0.6
+    s.append(halo(t(xb + (-10 if left_side else 10), yb + 26, tr("샤프가 가장 높은 규칙 %+.3f", "highest Sharpe %+.3f") % best,
+               12, INK, "end" if left_side else "start", 700)))
+    gy = yb + 50
+    a, b = sorted((xb, X(sr0)))
+    s.append("<line x1='%.1f' x2='%.1f' y1='%d' y2='%d' stroke='%s' stroke-width='1.5'/>" % (a, b, gy, gy, INK2))
+    for c in (a, b):
+        s.append("<line x1='%.1f' x2='%.1f' y1='%d' y2='%d' stroke='%s' stroke-width='1.5'/>" % (c, c, gy - 5, gy + 5, INK2))
+    gap = tr("SR0 와의 차이 %+.3f", "gap to SR0 %+.3f") % (best - sr0)
+    mid = (a + b) / 2.0
+    if b - a >= text_w(gap, 12) + 12:
+        s.append(halo(t(mid, gy + 20, gap, 12, INK2, "middle")))
+    else:
+        s.append(halo(t(b + 8, gy + 4, gap, 12, INK2) if b < L + pw * 0.6 else t(a - 8, gy + 4, gap, 12, INK2, "end")))
+    s.append("<line x1='%d' x2='%d' y1='%d' y2='%d' stroke='%s'/>" % (L, L + pw, axis, axis, LINE))
+    s.append(t(L + pw, axis + 34, tr("거래일당 샤프 (평균 / 표준편차) →", "Sharpe per session (mean / standard deviation) →"),
+               11, INK3, "end"))
+    s.append("</svg>")
+    return "".join(s)
+
+
+def dsr_block(lab, variants=None):
+    """실험실의 여러 번 고른 것을 감안한 샤프 (lab.json 의 dsr). 풀이 글은 lab.py 가 쓴 dsr_text 를 그대로 옮긴다."""
+    ds = lab.get("dsr") or {}
+    if ds.get("dsr") is None:
+        return ""
+    M = ds.get("rules_with_sharpe") or 0
+    out = ["<h3>%s</h3>" % esc(tr(
+        "여러 번 고른 것을 감안한 샤프 (DSR) %s: 가장 좋아 보인 규칙의 참 샤프가 0 보다 클 확률",
+        "Deflated Sharpe ratio (DSR) %s: the chance that the best-looking rule's true Sharpe is above zero, once picking "
+        "it out of %d is allowed for") % ((pct(ds["dsr"], 1),) if _LANG[0] != "en" else (pct(ds["dsr"], 1), M)))]
+    out.append("<p class='sub'>%s</p>" % esc(tr(
+        "규칙마다 거래일별 비용 뺀 R 을 더한 줄 (거래 없는 날 0) 로 거래일 %s일의 샤프 (평균 / 표준편차) 를 냈습니다. "
+        "규칙 %s개 중 샤프가 가장 높은 것을 고르면 실력이 없어도 0 보다 큰 값이 나옵니다. 고른 규칙의 샤프를 0 이 아니라 "
+        "그 기대값 SR0 (초록 선, 규칙이 서로 독립이라고 친 값) 와 견주고, 거래일 수와 성적의 치우침·꼬리 (왜도, 첨도) "
+        "까지 감안해 참 샤프가 0 보다 클 확률을 낸 것이 DSR 입니다 (Bailey·López de Prado 2014).",
+        "Each rule's daily result is the sum of its R after costs that day (0 on days with no trade); its Sharpe over "
+        "%s sessions is mean / standard deviation. Picking the highest of %s Sharpes gives a number above zero even "
+        "with no skill. DSR compares the picked rule's Sharpe with that expected maximum, SR0 (green line, assuming "
+        "the rules are independent), instead of with zero, and allows for the number of sessions and for skewed or "
+        "fat-tailed results (Bailey and López de Prado 2014).") % (ds.get("sessions"), M)))
+    svg = dsr_svg(ds, variants)
+    if svg:
+        out.append("<div class='chart'>%s</div>" % svg)
+    note = tr("고른 규칙의 거래일별 성적: 왜도 %.2f, 첨도 %.2f (정규분포면 0, 3).", "The picked rule's daily results: "
+              "skewness %.2f, kurtosis %.2f (0 and 3 for a normal distribution).") % (ds["skew"], ds["kurt"])
+    if ds.get("dsr_implied") is not None:
+        note += tr(" 규칙끼리 거래일별 성적의 평균 상관 %.2f 로 어림한 독립 시도 약 %.1f개를 쓰면 SR0 %+.3f, DSR %s.",
+                   " Using the average correlation of the rules' daily results (%.2f), about %.1f independent tries: "
+                   "SR0 %+.3f, DSR %s.") % (ds["avg_corr"], ds["implied_trials"], ds["sr0_implied"],
+                                             pct(ds["dsr_implied"], 1))
+        if ds.get("corr_unstable"):
+            note += tr(" 거래일이 규칙 쌍의 수보다 적어 이 어림은 참고만 합니다.", " There are fewer sessions than rule "
+                       "pairs, so that estimate is for reference only.")
+    if (ds.get("rules") or 0) > M:
+        note += tr(" 거래가 없는 등 성적이 변하지 않아 샤프를 낼 수 없는 규칙 %d개는 뺐습니다.", " %d rules whose daily "
+                   "result never changed (for example, no trades) have no Sharpe and are left out.") % (ds["rules"] - M)
+    out.append("<p class='note'>%s</p>" % esc(note))
+    if lab.get("dsr_text"):
+        out.append(quote(as_printed(("실험실이 쓴 샤프 풀이", "The lab's note on the deflated Sharpe")), lab["dsr_text"]))
+    rows = sorted(ds.get("sharpes") or [], key=lambda r: -r["sharpe"])
+    if rows:
+        out.append(details(tr("규칙 %d개의 샤프를 표로 보기", "See the %d rules' Sharpe ratios as a table") % len(rows), table(
+            [tr("규칙", "Rule"), tr("거래일당 샤프", "Sharpe per session"), tr("1년 환산 (%d거래일)", "Annualized (%d "
+                                                                          "sessions)") % YEAR_SESSIONS, tr("거래", "Trades")],
+            [(rule_name(r["rule"], variants) + (tr(" (가장 높음)", " (highest)") if r["rule"] == ds.get("best_rule") else ""),
+              "%+.3f" % r["sharpe"], "%+.2f" % (r["sharpe"] * math.sqrt(YEAR_SESSIONS)), format(r.get("trades") or 0, ","))
+             for r in rows], "num")))
+    return "".join(out)
+
+
 def lab_section(lab, head="h3"):
     oos, st = lab.get("oos") or {}, lab.get("settings") or {}
     table_ = lab.get("table") or []
@@ -1291,6 +1416,7 @@ def lab_section(lab, head="h3"):
             "sessions (filled dot). Rounds with only a few test trades swing a lot.")))
         out.append("<div class='chart'>%s</div>" % fsvg)
     out.append(pbo_block(lab, variants))
+    out.append(dsr_block(lab, variants))
     groups = knob_groups(table_)
     ksvg = knobs_svg(groups) if groups else None
     if ksvg:
