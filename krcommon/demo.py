@@ -284,6 +284,17 @@ def en_summary(folder, key):
                      "expected from the best of %d independent rules with no skill; the chance its true Sharpe is above zero is %s."
                      % (ds["rules_with_sharpe"], ds["best_sharpe"], ds["sr0"], ds["rules_with_sharpe"],
                         pct(ds["dsr"], 1)))
+            if "mintrl_zero" in ds:
+                text += ((" No track record length would show that at 95% with this Sharpe (minimum track record "
+                          "length).") if ds["mintrl_zero"] is None else
+                         (" At today's Sharpe, skewness and kurtosis, showing that at 95%% would take %s sessions "
+                          "(minimum track record length)."
+                          % format(ds["mintrl_zero"], ",")))
+        rw = L.get("rw") or {}
+        if rw.get("rows"):
+            text += (" Testing the %d rules together (Romano-Wolf stepdown, sessions redrawn %s times): %s can be shown "
+                     "to have an average above zero once the number of rules is allowed for." % (
+                         rw["tested"], format(rw["boot"], ","), "none" if not rw["rejected"] else rw["rejected"]))
         return text
     if key == "forward":
         F = read(folder, os.path.join("forward", FORWARD + ".json"))

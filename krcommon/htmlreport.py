@@ -1355,6 +1355,23 @@ def dsr_block(lab, variants=None):
         if ds.get("corr_unstable"):
             note += tr(" 거래일이 규칙 쌍의 수보다 적어 이 어림은 참고만 합니다.", " There are fewer sessions than rule "
                        "pairs, so that estimate is for reference only.")
+    if "mintrl_zero" in ds:
+        if ds["mintrl_zero"] is None:
+            note += tr(" 최소 기록 길이 (MinTRL, Bailey·López de Prado 2012): 샤프가 0 이하라 거래일을 늘려도 95% 에 닿지 않습니다.",
+                       " Minimum track record length (MinTRL, Bailey and López de Prado 2012): with a Sharpe at or below "
+                       "zero, no number of sessions reaches 95%.")
+        else:
+            note += tr(" 최소 기록 길이 (MinTRL, Bailey·López de Prado 2012): 지금 샤프·왜도·첨도가 그대로라면 참 샤프가 0 보다 "
+                       "크다고 95%% 로 말하려면 거래일 %s일%s.", " Minimum track record length (MinTRL, Bailey and López de "
+                       "Prado 2012): at today's Sharpe, skewness and kurtosis, %s sessions to say at 95%% that the true Sharpe "
+                       "is above zero%s.") % (
+                format(ds["mintrl_zero"], ","),
+                (tr(", SR0 를 넘는다고 말하려면 %s일 (SR0 는 지금 값)", "; %s to say it beats SR0 (SR0 held at today's value)")
+                 % format(ds["mintrl_sr0"], ",")) if ds.get("mintrl_sr0") is not None else
+                tr(", SR0 를 넘는다고 말하는 데는 거래일을 늘려도 닿지 않음", "; no number of sessions is enough to say it beats SR0"))
+            if (ds.get("sessions") or 0) <= 30 or ds["mintrl_zero"] <= 30:
+                note += tr(" 논문은 식에 넣는 샤프·왜도·첨도를 30개 넘는 관측에서 내야 한다고 적었습니다.", " The paper says the "
+                           "Sharpe, skewness and kurtosis fed into it should come from more than 30 observations.")
     if (ds.get("rules") or 0) > M:
         note += tr(" 거래가 없는 등 성적이 변하지 않아 샤프를 낼 수 없는 규칙 %d개는 뺐습니다.", " %d rules whose daily "
                    "result never changed (for example, no trades) have no Sharpe and are left out.") % (ds["rules"] - M)
@@ -1369,6 +1386,108 @@ def dsr_block(lab, variants=None):
             [(rule_name(r["rule"], variants) + (tr(" (가장 높음)", " (highest)") if r["rule"] == ds.get("best_rule") else ""),
               "%+.3f" % r["sharpe"], "%+.2f" % (r["sharpe"] * math.sqrt(YEAR_SESSIONS)), format(r.get("trades") or 0, ","))
              for r in rows], "num")))
+    return "".join(out)
+
+
+def rw_svg(rw, variants=None):
+    """여러 규칙 동시 검정 (Romano-Wolf): 규칙마다 t 값 (회색 점, 통과한 규칙은 초록 점), 첫 단계 문턱 (초록 선),
+    0 (점선). 점에 마우스를 올리면 규칙, t 값, 조정 p."""
+    rows = rw.get("rows") or []
+    if not rows or rw.get("d1") is None:
+        return None
+    d1 = rw["d1"]
+    lo, hi = r_range([r["t"] for r in rows] + [d1])
+    L, Rm = 12, 12
+    pw = W - L - Rm
+
+    def X(v):
+        return L + pw * (v - lo) / float(hi - lo)
+
+    def halo(svg_text):
+        return svg_text.replace("<text ", "<text stroke='#fff' stroke-width='5' stroke-linejoin='round' paint-order='stroke' ", 1)
+    placed, levels = [], {}
+    for i in sorted(range(len(rows)), key=lambda i: rows[i]["t"]):
+        level = 0
+        while any(abs(X(rows[i]["t"]) - X(u)) < 10 and lv == level for u, lv in placed):
+            level += 1
+        placed.append((rows[i]["t"], level))
+        levels[i] = level
+    step = 10
+    yb = 78 + step * max([lv for _, lv in placed] or [0])
+    axis = yb + 46
+    H = axis + 40
+    s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (W, H, esc(tr(
+        "규칙별 t 값과 여러 규칙을 함께 본 첫 단계 문턱", "t value for each rule, and the first-step cut-off for testing "
+        "the rules together")))]
+    zero_axis(s, X, lo, hi, 26, axis, axis + 18)
+    s.append(t(L, 16, tr("규칙 %d개의 t 값 (점 하나가 규칙 하나, 초록 점은 통과)", "t value, %d rules (one dot per rule; "
+                         "green passed)") % len(rows), 13, INK, "start", 700))
+    s.append("<line x1='%.1f' x2='%.1f' y1='30' y2='%d' stroke='%s' stroke-width='2'/>" % (X(d1), X(d1), axis, ACC))
+    right = X(d1) > L + pw * 0.6
+    s.append(halo(t(X(d1) + (-8 if right else 8), 44, tr("첫 단계 문턱 %+.2f", "first-step cut-off %+.2f") % d1, 12, INK,
+                    "end" if right else "start", 700)))
+    for i, r in enumerate(rows):
+        s.append("<circle cx='%.1f' cy='%.1f' r='%s' fill='%s' stroke='#fff' stroke-width='1.5'><title>%s</title></circle>"
+                 % (X(r["t"]), yb - levels[i] * step, "6" if r.get("reject") else "4.5", ACC if r.get("reject") else INK3,
+                    esc(tr("%s: t %+.2f, 조정 p %.3f (거래 %d건)", "%s: t %+.2f, adjusted p %.3f (%d trades)") % (
+                        rule_name(r["rule"], variants), r["t"], r["p_adj"], r.get("trades") or 0))))
+    top = rows[0]
+    xt = X(top["t"])
+    left_side = xt > L + pw * 0.6
+    s.append(halo(t(xt + (-10 if left_side else 10), yb + 26, tr("t 가 가장 큰 규칙 %+.2f", "largest t %+.2f") % top["t"],
+                    12, INK, "end" if left_side else "start", 700)))
+    s.append("<line x1='%d' x2='%d' y1='%d' y2='%d' stroke='%s'/>" % (L, L + pw, axis, axis, LINE))
+    s.append(t(L + pw, axis + 34, tr("t = 거래일별 평균 / 표준오차 →", "t = mean per session / standard error →"), 11, INK3,
+               "end"))
+    s.append("</svg>")
+    return "".join(s)
+
+
+def rw_block(lab, variants=None):
+    """여러 규칙 동시 검정 (lab.json 의 rw). 풀이 글은 lab.py 가 쓴 rw_text 를 그대로 옮긴다."""
+    rw = lab.get("rw") or {}
+    rows = rw.get("rows") or []
+    if not rows:
+        return ""
+    out = ["<h3>%s</h3>" % esc(tr(
+        "여러 규칙 동시 검정 (Romano-Wolf): 규칙 %d개 중 평균이 0 보다 크다고 말할 수 있는 것 %d개",
+        "Testing the rules together (Romano-Wolf): %d of %d rules can be said to have an average above zero") % (
+        (rw["tested"], rw["rejected"]) if _LANG[0] != "en" else (rw["rejected"], rw["tested"])))]
+    out.append("<p class='sub'>%s</p>" % esc(tr(
+        "규칙마다 거래일별 비용 뺀 R 합 (거래 없는 날 0) 의 평균을 표준오차로 나눈 t 값입니다. 규칙이 많으면 실력이 없어도 "
+        "몇 개는 우연히 크게 나옵니다. 거래일을 통째로 %s번 다시 뽑아 같은 날 규칙끼리 닮은 정도를 그대로 두고, 실력 없는 규칙이 "
+        "하나라도 통과할 확률이 %s 를 넘지 않게 하는 단계별 검정을 했습니다 (Romano·Wolf 2005. 거래일이 많고 거래일끼리 독립일 "
+        "때 성립합니다). 초록 선은 첫 단계 문턱으로, t 가 가장 큰 규칙은 이 선을 넘어야 통과합니다.",
+        "Each rule's t value is its average daily R after costs (0 on days with no trade) divided by its standard error. "
+        "With many rules, a few come out large by luck alone. Whole sessions are redrawn %s times, keeping how the rules "
+        "move together on the same day, and the rules are tested step by step so that the chance that any rule with no "
+        "skill passes stays at or below %s (Romano and Wolf 2005; this holds with many sessions that are independent of "
+        "each other). The green line is the first-step cut-off: the rule with the largest t passes only if it clears it.") % (
+        format(rw.get("boot") or 0, ","), pct(rw.get("level") or 0))))
+    svg = rw_svg(rw, variants)
+    if svg:
+        out.append("<div class='chart'>%s</div>" % svg)
+    note = tr("조정 p 는 Romano·Wolf (2016) 의 방법으로 냈고, %s 이하이면 통과입니다. 다시 뽑을 때 시드 %s.",
+              "Adjusted p values follow Romano and Wolf (2016); %s or less passes. Redraw seed %s.") % (
+        pct(rw.get("level") or 0), rw.get("seed"))
+    if rw.get("skipped_few_days"):
+        note += tr(" 거래가 난 거래일이 %d일보다 적은 규칙 %d개는 뺐습니다.", " %d rules that traded on fewer than %d "
+                   "sessions are left out.") % ((rw["min_days"], rw["skipped_few_days"]) if _LANG[0] != "en" else
+                                                (rw["skipped_few_days"], rw["min_days"]))
+    if rw.get("skipped_flat"):
+        note += tr(" 거래일별 성적이 늘 같은 규칙 %d개는 뺐습니다.", " %d rules whose daily result never changed are left "
+                   "out.") % rw["skipped_flat"]
+    if rw.get("skipped_no_trades"):
+        note += tr(" 거래가 없는 규칙 %d개는 뺐습니다.", " %d rules with no trades are left out.") % rw["skipped_no_trades"]
+    out.append("<p class='note'>%s</p>" % esc(note))
+    if lab.get("rw_text"):
+        out.append(quote(as_printed(("실험실이 쓴 동시 검정 풀이", "The lab's note on testing the rules together")),
+                         lab["rw_text"]))
+    out.append(details(tr("규칙 %d개의 t 값과 조정 p 를 표로 보기", "See the %d rules' t values and adjusted p as a table")
+                       % len(rows), table(
+        [tr("규칙", "Rule"), tr("t 값", "t value"), tr("조정 p", "Adjusted p"), tr("거래", "Trades"), tr("통과", "Passed")],
+        [(rule_name(r["rule"], variants), "%+.2f" % r["t"], "%.3f" % r["p_adj"], format(r.get("trades") or 0, ","),
+          tr("예", "yes") if r.get("reject") else tr("아니오", "no")) for r in rows], "num")))
     return "".join(out)
 
 
@@ -1417,6 +1536,7 @@ def lab_section(lab, head="h3"):
         out.append("<div class='chart'>%s</div>" % fsvg)
     out.append(pbo_block(lab, variants))
     out.append(dsr_block(lab, variants))
+    out.append(rw_block(lab, variants))
     groups = knob_groups(table_)
     ksvg = knobs_svg(groups) if groups else None
     if ksvg:

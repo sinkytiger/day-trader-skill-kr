@@ -434,6 +434,184 @@ class DeflatedSharpe(unittest.TestCase):
         self.assertNotIn("과최적화", lab.verdict(res))       # 판정 문장은 그대로
 
 
+class MinTrackRecord(unittest.TestCase):
+    """최소 기록 길이 (Bailey, López de Prado, "The Sharpe Ratio Efficient Frontier", Journal of Risk 2012)."""
+    days, rules = staticmethod(Overfitting.days), staticmethod(Overfitting.rules)
+
+    def test_the_papers_code_example(self):
+        """부록 코드: 월 평균 2, 표준편차 sqrt(12), 왜도 -0.72, 첨도 5.78, 기준 샤프 1/sqrt(12), 95%
+        -> MinTRL 59.895 개월 (약 4.99년), 그 길이에서 PSR 0.95."""
+        sr, ref = 2 / math.sqrt(12), 1 / math.sqrt(12)
+        n = lab.min_track_record(sr, ref, -0.72, 5.78)
+        self.assertEqual(round(n, 3), 59.895)
+        self.assertEqual(round(n / 12, 2), 4.99)
+        self.assertEqual(round(lab.prob_sharpe(sr, ref, n, -0.72, 5.78), 6), 0.95)
+
+    def test_the_papers_numerical_examples(self):
+        """5절: 1년 샤프 2 가 1 보다 크다고 95% 로 말하는 데 정규분포 일별 2.73년, 주별 2.83년, 월별 3.24년."""
+        for per_year, years in ((252, 2.73), (52, 2.83), (12, 3.24)):
+            n = lab.min_track_record(2 / math.sqrt(per_year), 1 / math.sqrt(per_year), 0, 3)
+            self.assertEqual(round(n / per_year, 2), years, per_year)
+
+    def test_never_enough(self):
+        self.assertIsNone(lab.min_track_record(0.1, 0.1, 0, 3))      # 샤프가 기준과 같으면 닿지 않는다
+        self.assertIsNone(lab.min_track_record(-0.2, 0.0, 0, 3))
+        self.assertIsNone(lab.min_track_record(1.0, 0.0, 10, 3))     # 분모 1 - 10 + 0.5 < 0
+
+    def test_in_the_dsr_result(self):
+        d = self.days(60)
+        strong = self.rules(d, lambda i: 1.0 if i % 4 else -0.5, lambda i: ((i * 7) % 5 - 2) * 0.1,
+                            lambda i: ((i * 3) % 7 - 3) * 0.1)
+        ds = lab.deflated_sharpe(strong, d, ["a", "b", "c"])
+        sr = statistics.mean(lab.session_series(strong[0], d)) / statistics.stdev(lab.session_series(strong[0], d))
+        sk, ku = lab.skew_kurt(lab.session_series(strong[0], d))
+        self.assertEqual(ds["mintrl_zero"], math.ceil(lab.min_track_record(sr, 0, sk, ku)))
+        self.assertEqual(ds["mintrl_sr0"], math.ceil(lab.min_track_record(sr, lab.expected_max_sharpe(
+            statistics.variance([lab.sharpe(lab.session_series(r, d)) for r in strong]), 3), sk, ku)))
+        self.assertLess(ds["mintrl_zero"], ds["mintrl_sr0"])             # SR0 를 넘는 데 더 오래 걸린다
+        line = lab.mintrl_line(ds)
+        self.assertIn("거래일 %d일 (1년 250거래일로 약 %s년) 이 필요합니다 (지금 60일)" % (
+            ds["mintrl_zero"], lab.years(ds["mintrl_zero"])), line)
+        self.assertIn(line.strip(), [x.strip() for x in lab.dsr_lines(ds)])
+        losing = self.rules(d, lambda i: -1.0 if i % 4 else 0.5, lambda i: -0.5 if i % 3 else 0.2)
+        ds = lab.deflated_sharpe(losing, d, ["a", "b"])
+        self.assertEqual((ds["mintrl_zero"], ds["mintrl_sr0"]), (None, None))
+        self.assertIn("거래일을 늘려도 이 샤프로는", lab.mintrl_line(ds))
+
+    def test_short_records_get_the_papers_caution(self):
+        ds = {"sessions": 25, "mintrl_zero": 20, "mintrl_sr0": None}
+        self.assertIn("관측 30개를 넘어야", lab.mintrl_line(ds))
+        self.assertIn("SR0 를 넘는다고 (DSR 95%) 말하는 데는 거래일을 늘려도 닿지 않습니다", lab.mintrl_line(ds))
+        self.assertNotIn("관측 30개를 넘어야", lab.mintrl_line({"sessions": 250, "mintrl_zero": 400, "mintrl_sr0": 900}))
+
+
+class RomanoWolf(unittest.TestCase):
+    """여러 규칙 동시 검정 (Romano, Wolf 2005 표준화 단계 검정, 2016 조정 p)."""
+    days = staticmethod(Overfitting.days)
+
+    @staticmethod
+    def make(T=120, means=(0.6, 0.45, 0.35, 0, 0, 0, 0, 0), seed=5, common=0.7):
+        """규칙마다 거래일의 60% 에 거래 한 건. 같은 날 규칙끼리는 공통 몫 (common) 으로 닮는다."""
+        import random
+        rng = random.Random(seed)
+        dates = ["d%03d" % i for i in range(T)]
+        trades = [[] for _ in means]
+        for d in dates:
+            c = rng.gauss(0, 1)
+            for k, mu in enumerate(means):
+                if rng.random() < 0.6:
+                    trades[k].append({"date": d, "R_net": mu + common * c + rng.gauss(0, 1)})
+        return trades, dates
+
+    @staticmethod
+    def fixed_level(trades, dates, names, seed=19, boot=1000, level=0.05, min_days=10):
+        """2005 논문 Algorithm 4.1·4.2 를 따로 짠 것: 단계마다 아직 남은 규칙들의 최댓값 분위수 d_j 로 거른다."""
+        import random
+        T = len(dates)
+        cols = [lab.session_series(rs, dates) for rs in trades]
+        keep = [i for i, rs in enumerate(trades) if len({x["date"] for x in rs}) >= min_days and statistics.stdev(cols[i]) > 0]
+        w = {i: sum(cols[i]) / T for i in keep}
+        t = {i: w[i] / (statistics.stdev(cols[i]) / math.sqrt(T)) for i in keep}
+        rng = random.Random(seed)
+        stars = []
+        for _ in range(boot):
+            idx = [rng.randrange(T) for _ in range(T)]
+            row = {}
+            for i in keep:
+                xs = [cols[i][k] for k in idx]
+                sd = statistics.stdev(xs)
+                row[i] = (statistics.mean(xs) - w[i]) / (sd / math.sqrt(T)) if sd > 0 else float("-inf")
+            stars.append(row)
+        rejected, active = set(), set(keep)
+        while active:
+            mx = sorted(max(r[i] for i in active) for r in stars)
+            d = mx[int(math.ceil((1 - level) * boot)) - 1]
+            new = {i for i in active if t[i] > d}
+            if not new:
+                break
+            rejected |= new
+            active -= new
+        return {names[i] for i in rejected}
+
+    NAMES = ["s1", "s2", "s3", "n1", "n2", "n3", "n4", "n5"]
+
+    def test_finds_planted_rules_like_the_fixed_level_procedure(self):
+        for seed, want in ((5, {"s1", "s2", "s3"}), (6, {"s1", "s2"})):
+            trades, dates = self.make(seed=seed)
+            rw = lab.romano_wolf(trades, dates, self.NAMES)
+            got = {r["rule"] for r in rw["rows"] if r["reject"]}
+            self.assertEqual(got, want, seed)
+            self.assertEqual(got, self.fixed_level(trades, dates, self.NAMES), seed)
+            self.assertEqual(rw["rejected"], len(want))
+            self.assertEqual((rw["tested"], rw["sessions"], rw["boot"], rw["level"]), (8, 120, 1000, 0.05))
+            top = rw["rows"][0]                                       # 초록 선 (첫 단계 문턱) 을 넘는 것과 통과가 같다
+            self.assertEqual(top["reject"], top["t"] > rw["d1"])
+
+    def test_order_and_adjusted_p(self):
+        trades, dates = self.make(seed=7)
+        rw = lab.romano_wolf(trades, dates, self.NAMES)
+        ts = [r["t"] for r in rw["rows"]]
+        ps = [r["p_adj"] for r in rw["rows"]]
+        self.assertEqual(ts, sorted(ts, reverse=True))               # t 가 큰 규칙부터
+        self.assertEqual(ps, sorted(ps))                             # 조정 p 는 내려가지 않는다 (2016 논문 2(b))
+        self.assertTrue(all(1 / 1001.0 <= p <= 1 for p in ps))
+        self.assertEqual(lab.romano_wolf(trades, dates, self.NAMES), rw)   # 시드 고정: 같은 답
+        s1 = statistics.mean(lab.session_series(trades[0], dates))
+        row = next(r for r in rw["rows"] if r["rule"] == "s1")
+        self.assertEqual(row["mean"], round(s1, 4))
+        self.assertEqual(row["t"], round(s1 / (statistics.stdev(lab.session_series(trades[0], dates)) / math.sqrt(120)), 3))
+
+    def test_copies_of_a_rule_do_not_raise_its_bar(self):
+        """같은 규칙을 네 번 더 넣어도 그 규칙의 조정 p 와 첫 단계 문턱은 그대로다 (닮은 정도를 쓴다). 홀름은 커진다."""
+        trades, dates = self.make(seed=5, means=(0.25, 0, 0, 0))
+        a = lab.romano_wolf(trades, dates, ["s1", "n1", "n2", "n3"])
+        b = lab.romano_wolf([trades[0]] * 5 + trades[1:], dates, ["s1", "c1", "c2", "c3", "c4", "n1", "n2", "n3"])
+        self.assertEqual(next(r["p_adj"] for r in a["rows"] if r["rule"] == "s1"),
+                         next(r["p_adj"] for r in b["rows"] if r["rule"] == "s1"))
+        self.assertEqual(a["d1"], b["d1"])
+        h1 = lab.holm([lab.one_sided_p([x["R_net"] for x in rs]) for rs in trades])[0]
+        h2 = lab.holm([lab.one_sided_p([x["R_net"] for x in rs]) for rs in [trades[0]] * 5 + trades[1:]])[0]
+        self.assertGreater(h2, h1)
+
+    def test_skips_and_not_computed(self):
+        trades, dates = self.make(seed=5)
+        few = [{"date": d, "R_net": 1.0} for d in dates[:9]]          # 거래가 난 날 9일
+        rw = lab.romano_wolf(trades + [few, []], dates, self.NAMES + ["few", "none"])
+        self.assertEqual((rw["rules"], rw["tested"], rw["skipped_few_days"], rw["skipped_no_trades"]), (10, 8, 1, 1))
+        self.assertNotIn("few", [r["rule"] for r in rw["rows"]])
+        self.assertIn("검정했습니다 (거래가 난 거래일이 10일보다 적은 1개, 거래가 없는 1개는 뺌).", lab.rw_lines(rw)[0])
+        self.assertIsNone(lab.romano_wolf(trades, dates[:9], self.NAMES))           # 거래일 9일
+        self.assertIsNone(lab.romano_wolf([[], few], dates, ["none", "few"]))        # 검정할 규칙 없음
+        self.assertIn("계산하지 않았습니다", lab.rw_lines(None)[0])
+
+    def test_texts(self):
+        trades, dates = self.make(seed=5)
+        text = " ".join(lab.rw_lines(lab.romano_wolf(trades, dates, self.NAMES)))
+        self.assertIn("평균이 0 보다 크다고 말할 수 있는 규칙 3개: s1 (t +3.69, 조정 p 0.002)", text)
+        self.assertIn("미래 검증으로 다시 확인하세요", text)
+        trades, dates = self.make(seed=5, means=(0,) * 4)
+        rw = lab.romano_wolf(trades, dates, ["n1", "n2", "n3", "n4"])
+        text = " ".join(lab.rw_lines(rw))
+        self.assertEqual(rw["rejected"], 0)
+        self.assertIn("평균이 0 보다 크다고 말할 수 있는 규칙이 없습니다. t 값이 가장 큰 규칙은 %s" % rw["rows"][0]["rule"], text)
+        self.assertIn("첫 단계 문턱은 t %+.2f 입니다" % rw["d1"], text)
+
+    def test_on_the_demo_grid(self):
+        by = {"SYN001": lab.full_sessions(synth.make_history()), "SYN002": lab.full_sessions(second_symbol())}
+        res = lab.experiment(by, lab.default_grid(), COST, train=30, test=10, min_trades=10)
+        rw = res["rw"]
+        self.assertEqual(rw["rules"], 48)
+        self.assertEqual(rw["tested"] + rw["skipped_few_days"] + rw["skipped_flat"] + rw["skipped_no_trades"], 48)
+        self.assertEqual(rw["skipped_no_trades"], sum(1 for r in res["table"] if not r["trades"]))
+        self.assertEqual(rw["rejected"], 0)                            # 무작위 걸음: 남는 규칙이 없어야 맞다
+        self.assertEqual(rw["rows"][0]["t"], max(r["t"] for r in rw["rows"]))
+        text = lab.report(res)
+        six = next(i for i, x in enumerate(text) if x.startswith("6. 여러 규칙 동시 검정 (Romano-Wolf"))
+        self.assertLess(next(i for i, x in enumerate(text) if x.startswith("5.")), six)
+        self.assertLess(six, next(i for i, x in enumerate(text) if x.startswith("고른 규칙의 시험 기간 성적")))
+        self.assertNotIn("Romano", lab.verdict(res))                   # 판정 문장은 그대로
+
+
 class Verdict(unittest.TestCase):
     @staticmethod
     def trades(nets):

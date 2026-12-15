@@ -45,9 +45,24 @@
      거래일별 줄의 평균 상관 r 로 N = r + (1-r) M (식 9, 1 ~ M 으로 자름) 도 낸다. M 을 쓰면 기대 최댓값을 크게
      잡으므로 (부록 A.3) M 을 쓴 DSR 이 같거나 더 보수적이다. 거래일이 M(M-1)/2 보다 적으면 상관 행렬이 수치적으로
      불안정해 평균 상관 추정이 무의미할 수 있다고 적는다 (부록 A.3).
+     고른 규칙의 최소 기록 길이 (MinTRL): Bailey, López de Prado, "The Sharpe Ratio Efficient Frontier", Journal of
+     Risk 15(2), 2012 의 식 (13). MinTRL = 1 + (1 - 왜도 SR + (첨도-1)/4 SR^2) (Z^-1(0.95) / (SR - SR*))^2 거래일.
+     SR* = 0 이면 참 샤프가 0 보다 크다고 95% 로 말하는 데 드는 거래일, SR* = SR0 이면 DSR 이 95% 가 되는 거래일
+     (DSR 은 문턱을 SR0 로 올린 PSR 이다. SR0 는 지금 값으로 둔다). SR <= SR* 이면 거래일을 늘려도 닿지 않는다.
+     기록이나 MinTRL 이 30일 이하이면, 식에 넣는 적률은 관측 30개를 넘는 기록에서 내야 한다는 논문 4절의 주의를 적는다.
      워크포워드는 거래당 평균 R 로 고르고 여기서는 샤프로 고르므로 고른 규칙이 다를 수 있다. 참고 지표이고
      판정 문장은 바꾸지 않는다.
-  6. 미래 검증 (forward): 규칙 하나와 종목·비용을 잠그고, 잠근 날 뒤의 거래일에만 같은 체결 계산을
+  6. 여러 규칙 동시 검정 (Romano-Wolf): Romano, Wolf, "Stepwise Multiple Testing as Formalized Data Snooping",
+     Econometrica 73(4), 2005 의 표준화 단계 검정 (Algorithm 4.1, 4.2). 규칙마다 거래일별 비용 뺀 R 합 (거래 없는 날 0)
+     의 평균이 0 보다 큰지를 t = 평균 / (표준편차 / sqrt(T)) 로 본다. 거래일을 통째로 1,000번 다시 뽑아 (Efron
+     부트스트랩, 시드 고정, 거래일끼리 독립이라고 친다) 규칙마다 (다시 뽑은 평균 - 원래 평균) / 다시 뽑은 표준오차를
+     내고, t 가 큰 규칙부터 아직 남은 규칙들 중 최댓값의 95% 분위수를 문턱으로 단계마다 거른다 (코드는 같은 일을
+     조정 p 로 한다: 조정 p 가 5% 이하면 통과). 실력 없는 규칙이 하나라도 통과할 확률이 5% 를 넘지 않게 묶는 방법이고
+     거래일이 많을 때 성립한다. 그림의 첫 단계 문턱은 t 가 가장 큰 규칙의 통과 기준과 같게 잡는다. 같은 날 규칙끼리
+     닮은 정도가 최댓값에 그대로 들어가 홀름 보정보다 덜 보수적일 수 있다. 조정 p 는 Romano, Wolf, Statistics &
+     Probability Letters 113, 2016 의 Algorithm 4.1. 거래가 난 거래일이 10일보다 적은 규칙은 뺀다. 참고 지표이고
+     판정 문장은 바꾸지 않는다.
+  7. 미래 검증 (forward): 규칙 하나와 종목·비용을 잠그고, 잠근 날 뒤의 거래일에만 같은 체결 계산을
      적용한다. 판정은 처음 --judge-trades 건(기본 200)으로 한 번만: 그 비용 뺀 평균 R 의 95% 구간
      아래쪽이 0보다 크면 넘음. 잠근 파일이나 체결 계산(run_rule)이 바뀌면 update 를 멈춘다.
 
@@ -375,6 +390,16 @@ def prob_sharpe(sr, ref, T, skew, kurt):
     return statistics.NormalDist().cdf((sr - ref) * math.sqrt(T - 1) / math.sqrt(d))
 
 
+def min_track_record(sr, ref, skew, kurt, level=DSR_LEVEL):
+    """참 샤프가 ref 보다 크다고 level 확률로 말하는 데 드는 관측 수 (MinTRL, Bailey·López de Prado 2012 식 13).
+    샤프와 같은 단위 (여기서는 거래일). sr 이 ref 이하이면 None: 관측을 늘려도 닿지 않는다. 분산 항
+    1 - 왜도 SR + (첨도-1)/4 SR^2 가 0 이하인 퇴화한 경우도 None (표본 적률로는 생기지 않는다)."""
+    d = 1 - skew * sr + (kurt - 1) / 4.0 * sr * sr
+    if sr <= ref or d <= 0:
+        return None
+    return 1 + d * (statistics.NormalDist().inv_cdf(level) / (sr - ref)) ** 2
+
+
 def avg_corr(series):
     """같은 가중 평균 상관 (식 8): 서로 다른 두 줄의 상관을 모두 평균."""
     cols = []
@@ -414,6 +439,8 @@ def deflated_sharpe(trades, dates, names):
     n_hat = min(float(M), max(1.0, rho + (1 - rho) * M))
     sr0_hat = expected_max_sharpe(var, n_hat)
     dsr, dsr_hat = prob_sharpe(best_sr, sr0, T, skew, kurt), prob_sharpe(best_sr, sr0_hat, T, skew, kurt)
+    # 최소 기록 길이: 0 기준 (PSR 95%) 과 SR0 기준 (DSR 95%, SR0 를 지금 값으로 둔 어림)
+    mt0, mt_sr0 = min_track_record(best_sr, 0.0, skew, kurt), min_track_record(best_sr, sr0, skew, kurt)
     return {"method": "Deflated Sharpe Ratio (Bailey, López de Prado 2014)", "sessions": T, "rules": len(trades),
             "rules_with_sharpe": M, "best_rule": names[best], "best_trades": len(trades[best]),
             "best_sharpe": round(best_sr, 4), "best_sharpe_year": round(best_sr * math.sqrt(YEAR_SESSIONS), 3),
@@ -422,6 +449,8 @@ def deflated_sharpe(trades, dates, names):
             "avg_corr": round(rho, 3), "implied_trials": round(n_hat, 1), "sr0_implied": round(sr0_hat, 4),
             "dsr_implied": round(dsr_hat, 4) if dsr_hat is not None else None,
             "corr_unstable": T < M * (M - 1) / 2.0,
+            "mintrl_zero": math.ceil(mt0) if mt0 is not None else None,
+            "mintrl_sr0": math.ceil(mt_sr0) if mt_sr0 is not None else None,
             "sharpes": [{"rule": names[i], "sharpe": round(s, 4), "trades": len(trades[i])} for i, s in srs]}
 
 
@@ -449,6 +478,8 @@ def dsr_lines(ds):
     else:
         L.append("   논문 예시의 기준 95% 에 못 미칩니다. 여러 번 고른 몫, 거래일 수, 성적의 치우침과 꼬리를 함께 감안하면 "
                  "가장 좋아 보이는 규칙도 참 샤프가 0 보다 크다고 말할 수 없습니다.")
+    if "mintrl_zero" in ds:
+        L.append(mintrl_line(ds))
     if ds["dsr_implied"] is not None:
         tail = (" 이 수로 낸 DSR 은 %s 입니다." % krx.pct_str(ds["dsr_implied"], 1))
         if ds["corr_unstable"]:
@@ -461,6 +492,139 @@ def dsr_lines(ds):
                  "%s" % (ds["avg_corr"], ds["implied_trials"], tail))
     L.append("   워크포워드는 거래당 평균 R 로, 여기서는 샤프로 고르므로 고른 규칙이 다를 수 있습니다. 판정 문장은 바꾸지 "
              "않습니다.")
+    return L
+
+
+MINTRL_CLT = 30          # 논문 4절: 중심극한정리는 보통 관측 30개를 넘을 때 기댄다
+
+
+def years(n):
+    return "%.1f" % (n / float(YEAR_SESSIONS))
+
+
+def mintrl_line(ds):
+    """최소 기록 길이 한 줄 (DSR 의 고른 규칙, 0 기준과 SR0 기준)."""
+    head = "   최소 기록 길이 (MinTRL, Bailey·López de Prado 2012):"
+    z, s0, T = ds.get("mintrl_zero"), ds.get("mintrl_sr0"), ds["sessions"]
+    if z is None:
+        return head + " 샤프가 0 이하라 거래일을 늘려도 이 샤프로는 참 샤프가 0 보다 크다고 95% 로 말할 수 없습니다."
+    out = head + (" 이 샤프와 치우침·꼬리가 그대로라면 참 샤프가 0 보다 크다고 95%% 로 말하는 데 거래일 %s일 (1년 %d거래일로 "
+                  "약 %s년) 이 필요합니다 (지금 %d일)." % (format(z, ","), YEAR_SESSIONS, years(z), T))
+    if s0 is None:
+        out += " 샤프가 SR0 이하라 SR0 를 넘는다고 (DSR 95%) 말하는 데는 거래일을 늘려도 닿지 않습니다."
+    else:
+        out += (" SR0 를 넘는다고 (DSR 95%%) 말하는 데는 %s일 (약 %s년) 입니다. SR0 를 지금 값으로 둔 어림입니다."
+                % (format(s0, ","), years(s0)))
+    if T <= MINTRL_CLT or z <= MINTRL_CLT:
+        out += (" 논문은 이 식이 관측 30개를 넘어야 기댈 수 있는 근사라, 식에 넣는 샤프·왜도·첨도는 그보다 긴 기록에서 "
+                "내야 한다고 적었습니다.")
+    return out
+
+
+RW_LEVEL = 0.05          # 여러 규칙 중 하나라도 우연히 통과할 확률의 상한 (FWE)
+RW_BOOT = 1000           # 다시 뽑는 횟수. 논문: 1,000 이상
+RW_MIN_DAYS = 10         # 거래가 난 거래일이 이보다 적은 규칙은 검정에서 뺀다
+
+
+def romano_wolf(trades, dates, names, seed=19, boot=RW_BOOT, level=RW_LEVEL, min_days=RW_MIN_DAYS):
+    """여러 규칙 동시 검정: Romano, Wolf, "Stepwise Multiple Testing as Formalized Data Snooping", Econometrica
+    73(4), 2005 의 표준화 단계 검정 (Algorithm 4.1, 4.2) 과 Romano, Wolf, Statistics & Probability Letters 113, 2016
+    의 조정 p (Algorithm 4.1). 규칙마다 거래일별 비용 뺀 R 합 (거래 없는 날 0) 의 평균이 0 보다 큰지 본다.
+    거래일을 통째로 다시 뽑아 (Efron 부트스트랩, 거래일끼리 독립이라고 친다) 같은 날 규칙끼리 닮은 정도를 그대로 둔다.
+    거래가 난 거래일이 min_days 보다 적은 규칙은 뺀다. 남는 규칙이 없거나 거래일이 DSR_MIN_SESSIONS 보다 적으면 None."""
+    T = len(dates)
+    if T < DSR_MIN_SESSIONS:
+        return None
+    on = set(dates)
+    keep, cols, few, flat = [], [], 0, 0
+    for i, rs in enumerate(trades):
+        days = len({x["date"] for x in rs if x["date"] in on})
+        if not days:
+            continue
+        if days < min_days:
+            few += 1
+            continue
+        xs = session_series(rs, dates)
+        if statistics.stdev(xs) <= 0:
+            flat += 1
+            continue
+        keep.append(i)
+        cols.append(xs)
+    S = len(keep)
+    if not S:
+        return None
+    sq = [[x * x for x in xs] for xs in cols]
+    w = [sum(xs) / float(T) for xs in cols]
+    t = [w[s] / (statistics.stdev(cols[s]) / math.sqrt(T)) for s in range(S)]
+    order = sorted(range(S), key=lambda s: -t[s])            # 같으면 앞 규칙
+    rng = random.Random(seed)
+    over = [0] * S                 # j 번째 이하 규칙들의 최댓값이 j 번째 규칙의 t 이상이었던 횟수
+    firsts = []                    # 모든 규칙의 최댓값 (1단계 문턱 d1 용)
+    ninf = float("-inf")
+    for _ in range(boot):
+        idx = [rng.randrange(T) for _ in range(T)]
+        star = []
+        for s in range(S):
+            a = sum(map(cols[s].__getitem__, idx))
+            b = sum(map(sq[s].__getitem__, idx))
+            mu = a / T
+            var = (b - T * mu * mu) / (T - 1)
+            # 다시 뽑은 날에 이 규칙 거래가 하나도 없으면 흔들림이 0 이라 표준화할 수 없다: 그 회에는 세지 않는다
+            star.append((mu - w[s]) / math.sqrt(var / T) if var > 1e-12 * (b / T) else ninf)
+        run = ninf
+        for j in range(S - 1, -1, -1):
+            run = max(run, star[order[j]])
+            if run >= t[order[j]]:
+                over[j] += 1
+        firsts.append(run)
+    firsts.sort()
+    k = int(math.floor(level * (boot + 1) - 1 + 1e-9))       # 첫 규칙이 통과하려면 최댓값이 t 이상인 회가 k 번 이하
+    d1 = firsts[max(0, boot - k - 1)] if k >= 0 else float("inf")   # t 가 이 값보다 크면 그 회 수가 k 이하
+    rows, prev = [], 0.0
+    for j, s in enumerate(order):
+        prev = max(prev, (over[j] + 1) / float(boot + 1))   # 2016 논문: 앞 규칙의 조정 p 보다 작지 않게
+        i = keep[s]
+        rows.append({"rule": names[i], "t": round(t[s], 3), "mean": round(w[s], 4), "trades": len(trades[i]),
+                     "p_adj": round(prev, 4), "reject": prev <= level})
+    return {"method": "Romano-Wolf StepM (studentized, 2005) + adjusted p (2016)", "sessions": T,
+            "rules": len(trades), "tested": S, "skipped_few_days": few, "skipped_flat": flat,
+            "skipped_no_trades": len(trades) - S - few - flat,
+            "min_days": min_days, "boot": boot, "seed": seed, "level": level,
+            "d1": round(d1, 3) if abs(d1) != float("inf") else None, "rejected": sum(1 for r in rows if r["reject"]),
+            "rows": rows}
+
+
+def rw_lines(rw):
+    if not rw:
+        return ["6. 여러 규칙 동시 검정 (Romano-Wolf): 거래일이 %d일보다 적거나, 거래가 난 거래일이 %d일 이상이고 거래일별 "
+                "성적이 변하는 규칙이 없어 계산하지 않았습니다." % (DSR_MIN_SESSIONS, RW_MIN_DAYS)]
+    out = []
+    if rw["skipped_few_days"]:
+        out.append("거래가 난 거래일이 %d일보다 적은 %d개" % (rw["min_days"], rw["skipped_few_days"]))
+    if rw.get("skipped_flat"):
+        out.append("거래일별 성적이 늘 같은 %d개" % rw["skipped_flat"])
+    if rw["skipped_no_trades"]:
+        out.append("거래가 없는 %d개" % rw["skipped_no_trades"])
+    head = ("6. 여러 규칙 동시 검정 (Romano-Wolf 2005, 단계별): 규칙 %d개의 거래일별 비용 뺀 R 합 (거래일 %d일) 평균이 "
+            "각각 0 보다 큰지 한꺼번에 검정했습니다%s. 거래일을 통째로 %s번 다시 뽑아 같은 날 규칙끼리 닮은 정도를 그대로 두고, "
+            "실력 없는 규칙이 하나라도 우연히 통과할 확률이 %d%% 를 넘지 않게 묶습니다 (거래일이 많을 때 성립하는 성질)." % (
+                rw["tested"], rw["sessions"], (" (%s는 뺌)" % ", ".join(out)) if out else "", format(rw["boot"], ","),
+                round(100 * rw["level"])))
+    top = rw["rows"][0]
+    L = [head]
+    if rw["rejected"]:
+        hits = [r for r in rw["rows"] if r["reject"]]
+        L.append("   평균이 0 보다 크다고 말할 수 있는 규칙 %d개: %s." % (len(hits), ", ".join(
+            "%s (t %+.2f, 조정 p %.3f)" % (r["rule"], r["t"], r["p_adj"]) for r in hits[:3]) + (" 등" if len(hits) > 3 else "")))
+        L.append("   그래도 한 번의 실험이고 지난 자료입니다. 미래 검증으로 다시 확인하세요.")
+    else:
+        L.append("   평균이 0 보다 크다고 말할 수 있는 규칙이 없습니다. t 값이 가장 큰 규칙은 %s (t %+.2f, 조정 p %.3f) "
+                 "입니다." % (top["rule"], top["t"], top["p_adj"]))
+    if rw["d1"] is not None:
+        L.append("   첫 단계 문턱은 t %+.2f 입니다 (규칙 하나만 볼 때 한쪽 5%% 문턱은 정규 근사로 +1.64)." % rw["d1"])
+    L.append("   1번 표의 홀름 보정은 거래 한 건씩 보고 규칙끼리 닮은 정도를 쓰지 않습니다. 이 검정은 거래일 단위로 보고 닮은 "
+             "정도를 감안합니다. 거래일끼리는 독립이라고 쳤으니 (매일 청산), 변동성이 며칠씩 몰리면 이 가정이 맞지 않을 수 "
+             "있습니다. 판정 문장은 바꾸지 않습니다.")
     return L
 
 
@@ -536,6 +700,7 @@ def experiment(sessions_by_symbol, grid, cost, train=120, test=20, min_trades=30
                     "chosen_train_avg_R_net": round(mean(chosen), 3) if chosen else None},
             "costs": costs, "pbo": pbo_cscv(trades, dates, min_trades),
             "dsr": deflated_sharpe(trades, dates, [name(v) for v in grid]),
+            "rw": romano_wolf(trades, dates, [name(v) for v in grid], seed),
             "settings": {"train": train, "test": test, "min_trades": min_trades, "cost": cost}}
 
 
@@ -606,6 +771,8 @@ def report(res):
         L += [""] + pbo_lines(res["pbo"])
     if "dsr" in res:
         L += [""] + dsr_lines(res["dsr"])
+    if "rw" in res:
+        L += [""] + rw_lines(res["rw"])
     L += ["", verdict(res), NOTE]
     return L
 
@@ -969,6 +1136,7 @@ def main(argv=None):
         # 과최적화 확률 풀이 (숫자 줄 다음): 그림 화면은 이 글을 파일 그대로 옮긴다
         res["pbo_text"] = " ".join(x.strip() for x in pbo_lines(res["pbo"])[1:]) if res.get("pbo") else None
         res["dsr_text"] = " ".join(x.strip() for x in dsr_lines(res["dsr"])[1:]) if res.get("dsr") else None
+        res["rw_text"] = " ".join(x.strip() for x in rw_lines(res["rw"])[1:]) if res.get("rw") else None
         if a.write:
             krx.write_json(a.write, res)
         if a.json:

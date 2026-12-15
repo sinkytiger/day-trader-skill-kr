@@ -160,7 +160,7 @@ class FromDemo(unittest.TestCase):
         self.assertNotIn(htmlreport.NOTE_SYNTH, page)
         en = htmlreport.english(htmlreport.lab_page, self.k("lab.json"), d)
         self.assertEqual(korean_left(en, [low["verdict_text"], syn["verdict_text"], lab["verdict"], lab["pbo_text"],
-                                              lab["dsr_text"]]), [])
+                                              lab["dsr_text"], lab["rw_text"]]), [])
         self.assertIn("ORB15 low-stop 1.5R", en)
 
     def test_lab_command_needs_a_lab_file_or_a_lock(self):
@@ -257,7 +257,7 @@ class FromDemo(unittest.TestCase):
             res = rk["results"][0]
             allowed += res["info"] + res["warnings"] + res["reasons"]
         lab = read(self.k("lab.json"))
-        allowed += [lab["verdict"], lab["pbo_text"], lab["dsr_text"]]   # 실험실 판정, 과최적화·샤프 풀이 (파일 그대로)
+        allowed += [lab["verdict"], lab["pbo_text"], lab["dsr_text"], lab["rw_text"]]   # 실험실 판정과 풀이 (파일 그대로)
         return allowed
 
     def test_time_machine_counts_same_bar_replays(self):
@@ -381,6 +381,19 @@ class FromDemo(unittest.TestCase):
         self.assertIn(htmlreport.esc(ds["best_rule"]) + " (가장 높음)", ko)
         self.assertIn(" (highest)", en)
         self.assertEqual(htmlreport.dsr_block({}), "")                # dsr 가 없는 예전 lab.json
+        self.assertIn("최소 기록 길이 (MinTRL", ko)                     # 데모는 샤프가 0 이하라 닿지 않는다는 줄
+        self.assertIn("Minimum track record length (MinTRL", en)
+        rw = lab["rw"]                                               # 여러 규칙 동시 검정: 글은 lab.json 그대로
+        self.assertIn("여러 규칙 동시 검정 (Romano-Wolf): 규칙 %d개 중 평균이 0 보다 크다고 말할 수 있는 것 %d개" % (
+            rw["tested"], rw["rejected"]), ko)
+        self.assertIn(htmlreport.esc(lab["rw_text"]), ko)
+        self.assertIn("Testing the rules together (Romano-Wolf): %d of %d rules can be said" % (rw["rejected"], rw["tested"]), en)
+        self.assertEqual(htmlreport.rw_svg(rw).count("<circle"), rw["tested"])          # 점 하나가 규칙 하나
+        self.assertEqual(htmlreport.rw_svg(rw).count("fill='%s'" % htmlreport.ACC), rw["rejected"])   # 초록 점은 통과한 규칙
+        self.assertIn("첫 단계 문턱 %+.2f" % rw["d1"], ko)
+        self.assertEqual(htmlreport.rw_block({}), "")                 # rw 가 없는 예전 lab.json
+        passed = dict(rw, rejected=1, rows=[dict(rw["rows"][0], reject=True)] + rw["rows"][1:])
+        self.assertEqual(htmlreport.rw_svg(passed).count("fill='%s'" % htmlreport.ACC), 1)
         self.assertIn(htmlreport.NOTE_SYNTH, ko)
         self.assertNotIn(htmlreport.NOTE_TOSS, ko)
         self.assertIn("forward/%s.json" % demo.FORWARD, ko)       # 출처 줄은 데모 폴더 기준
