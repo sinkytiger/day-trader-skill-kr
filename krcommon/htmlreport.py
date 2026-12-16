@@ -1457,15 +1457,15 @@ def rw_block(lab, variants=None):
         "규칙마다 거래일별 비용 뺀 R 합 (거래 없는 날 0) 의 평균을 표준오차 (거래일끼리 이어지는 정도까지 넣은 값) 로 나눈 "
         "t 값입니다. 규칙이 많으면 실력이 없어도 몇 개는 우연히 크게 나옵니다. 거래일을 덩어리째 %s번 다시 뽑아 (정상 "
         "부트스트랩, 덩어리 평균 길이 %g일) 같은 날 규칙끼리 닮은 정도는 그대로 두고 며칠씩 이어지는 흔들림은 어느 정도 감안하면서, "
-        "실력 없는 규칙이 하나라도 통과할 확률이 %s 를 넘지 않게 하는 단계별 검정을 했습니다 (Romano·Wolf 2005. 논문은 거래일이 "
-        "많고 덩어리도 함께 길어질 때 이를 보였고, 여기서는 덩어리 길이를 고정해 근사입니다). 초록 선은 첫 단계 문턱으로, t 가 가장 큰 규칙은 이 선을 넘어야 통과합니다.",
+        "실력 없는 규칙이 하나라도 통과할 확률이 %s 를 넘지 않게 하는 단계별 검정을 했습니다 (Romano·Wolf 2005. 논문의 이 성질 "
+        "(정리 4.1) 은 거래일이 많을 때의 것이고 덩어리도 거래일과 함께 길어져야 합니다. 여기서는 덩어리 길이를 고정해 근사입니다). 초록 선은 첫 단계 문턱으로, t 가 가장 큰 규칙은 이 선을 넘어야 통과합니다.",
         "Each rule's t value is its average daily R after costs (0 on days with no trade) divided by its standard error, "
         "which allows for how sessions follow one another. With many rules, a few come out large by luck alone. Sessions "
         "are redrawn in blocks %s times (stationary bootstrap, average block length %g sessions): this keeps how the rules "
         "move together on the same day and partly allows for runs of several days. The rules are tested step by step so "
-        "that the chance that any rule with no skill passes stays at or below %s (Romano and Wolf 2005; the paper "
-        "shows this with many sessions and blocks that grow with them; here the block length is fixed, so it is "
-        "approximate). The green line is the first-step cut-off: the rule with the largest t passes "
+        "that the chance that any rule with no skill passes stays at or below %s (Romano and Wolf 2005; the paper's "
+        "result (Theorem 4.1) is for many sessions, and the blocks must grow along with them; here the block length is "
+        "fixed, so it is approximate). The green line is the first-step cut-off: the rule with the largest t passes "
         "only if it clears it.") % (
         format(rw.get("boot") or 0, ","), round(1 / rw["q"], 2) if rw.get("q") else 1, pct(rw.get("level") or 0))))
     svg = rw_svg(rw, variants)
