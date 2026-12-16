@@ -160,7 +160,8 @@ class FromDemo(unittest.TestCase):
         self.assertNotIn(htmlreport.NOTE_SYNTH, page)
         en = htmlreport.english(htmlreport.lab_page, self.k("lab.json"), d)
         self.assertEqual(korean_left(en, [low["verdict_text"], syn["verdict_text"], lab["verdict"], lab["pbo_text"],
-                                              lab["dsr_text"], lab["rw_text"], lab["spa_text"]]), [])
+                                              lab["dsr_text"], lab["rw_text"], lab["spa_text"], lab["mcs_text"],
+                                              lab["haircut_text"]]), [])
         self.assertIn("ORB15 low-stop 1.5R", en)
 
     def test_lab_command_needs_a_lab_file_or_a_lock(self):
@@ -257,7 +258,8 @@ class FromDemo(unittest.TestCase):
             res = rk["results"][0]
             allowed += res["info"] + res["warnings"] + res["reasons"]
         lab = read(self.k("lab.json"))
-        allowed += [lab["verdict"], lab["pbo_text"], lab["dsr_text"], lab["rw_text"], lab["spa_text"]]   # 실험실 판정과 풀이 (파일 그대로)
+        allowed += [lab["verdict"], lab["pbo_text"], lab["dsr_text"], lab["rw_text"], lab["spa_text"],   # 실험실 판정과 풀이
+                    lab["mcs_text"], lab["haircut_text"]]                                                  # (파일 그대로)
         return allowed
 
     def test_time_machine_counts_same_bar_replays(self):
@@ -410,6 +412,35 @@ class FromDemo(unittest.TestCase):
         self.assertIn("5% 문턱 +1.70", htmlreport.spa_svg(better))
         self.assertIn("나은 규칙이 있다고 말할 수 있음", htmlreport.spa_block({"spa": better}))
         self.assertEqual(htmlreport.spa_block({}), "")                # spa 가 없는 예전 lab.json
+        self.assertIn("덩어리째 1,000번 다시 뽑아 (정상 부트스트랩, 덩어리 평균 길이 4일)", ko)    # 6번도 덩어리째
+        self.assertIn("t = 거래일별 평균 / 표준오차 (자기상관 포함) →", htmlreport.rw_svg(rw))
+        mc = lab["mcs"]                                              # 가장 좋은 것과 구별되지 않는 묶음: 글은 lab.json 그대로
+        self.assertIn("가장 좋은 것과 구별되지 않는 묶음 (MCS): 매매 안 함 %s, 규칙 %d개 남음" % (
+            "묶음 안" if mc["no_trade_in"] else "묶음 밖", mc["rules_in"]), ko)
+        self.assertIn("Which candidates cannot be told apart from the best? (MCS): not trading", en)
+        self.assertIn(htmlreport.esc(lab["mcs_text"]), ko)
+        svg = htmlreport.mcs_svg(mc)
+        self.assertEqual(svg.count("<circle"), mc["tested"] + 1)                            # 점 하나가 후보 하나
+        self.assertEqual(len(re.findall("<circle[^>]*fill='#fff'", svg)), mc["tested"] + 1 - mc["size"])   # 빈 점은 묶음 밖
+        self.assertEqual(len(re.findall("<circle[^>]*fill='%s'" % htmlreport.INK, svg)), 1)            # 검은 점은 매매 안 함
+        self.assertIn("MCS p 가 0.10 이상이면 묶음 안입니다", ko)
+        self.assertEqual(htmlreport.mcs_block({}), "")                # mcs 가 없는 예전 lab.json
+        hc = lab["haircut"]                                          # 깎은 샤프: 글은 lab.json 그대로
+        self.assertEqual(hc["positive"], 0)                                                 # 데모는 샤프가 다 0 이하
+        self.assertIn("여러 번 시험한 만큼 깎은 샤프 (Harvey·Liu): 샤프가 0 보다 큰 규칙이 없어 깎을 것 없음", ko)
+        self.assertIn("Sharpe ratio after the multiple-testing haircut (Harvey and Liu): no rule", en)
+        self.assertIn(htmlreport.esc(lab["haircut_text"]), ko)
+        svg = htmlreport.haircut_svg(hc)
+        self.assertEqual(svg.count("<circle"), hc["tested"])                                # 깎은 점이 없다
+        self.assertEqual(re.findall("<circle[^>]*fill='%s'" % htmlreport.ACC, svg), [])
+        cut = dict(hc, positive=1, rows=[dict(hc["rows"][0], sharpe=0.1, sharpe_year=1.58, hsr_year_bhy=0.4, cut_bhy=0.75,
+                                              hsr_year_bonferroni=0.3, hsr_year_holm=0.3, cut_avg=0.78)] + hc["rows"][1:])
+        svg = htmlreport.haircut_svg(cut)
+        self.assertEqual(svg.count("<circle"), hc["tested"] + 1)                            # 깎은 샤프 (초록 점) 하나
+        self.assertEqual(len(re.findall("<circle[^>]*fill='%s'" % htmlreport.ACC, svg)), 1)
+        self.assertIn("가장 높은 샤프 +1.58 → BHY +0.40", svg)
+        self.assertIn("가장 높은 샤프 +1.58 → +0.40 (BHY, 75% 깎임)", htmlreport.haircut_block({"haircut": cut}))
+        self.assertEqual(htmlreport.haircut_block({}), "")            # haircut 이 없는 예전 lab.json
         self.assertIn(htmlreport.NOTE_SYNTH, ko)
         self.assertNotIn(htmlreport.NOTE_TOSS, ko)
         self.assertIn("forward/%s.json" % demo.FORWARD, ko)       # 출처 줄은 데모 폴더 기준

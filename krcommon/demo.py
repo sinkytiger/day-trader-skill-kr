@@ -292,7 +292,7 @@ def en_summary(folder, key):
                           % format(ds["mintrl_zero"], ",")))
         rw = L.get("rw") or {}
         if rw.get("rows"):
-            text += (" Testing the %d rules together (Romano-Wolf stepdown, sessions redrawn %s times): %s can be shown "
+            text += (" Testing the %d rules together (Romano-Wolf stepdown, sessions redrawn in blocks %s times): %s can be shown "
                      "to have an average above zero once the number of rules is allowed for." % (
                          rw["tested"], format(rw["boot"], ","), "none" if not rw["rejected"] else rw["rejected"]))
         sp = L.get("spa") or {}
@@ -300,6 +300,21 @@ def en_summary(folder, key):
             text += (" Hansen's test for superior predictive ability (sessions redrawn in blocks %s times): %s." % (
                 format(sp["boot"], ","), "some rule can be shown to beat not trading at the 5%% level (p %.3f)" % sp["p"]["consistent"] if sp["reject"]
                 else "no rule can be shown to beat not trading"))
+        mc = L.get("mcs") or {}
+        if mc.get("rows"):
+            text += (" Model confidence set (%s, the rules plus not trading): %s." % (pct(1 - mc["level"], 0), (
+                "the set holds not trading and %d rules; the other %d rules can be shown to be worse than the best" % (
+                    mc["rules_in"], mc["tested"] - mc["rules_in"])) if mc["no_trade_in"] else (
+                "the set holds %d rules; not trading and %d rules are out of it, so they can be shown to be worse than "
+                "the best" % (mc["rules_in"], mc["tested"] - mc["rules_in"]))))
+        hc = L.get("haircut") or {}
+        if hc.get("rows"):
+            b = hc["best"]
+            text += (" Sharpe ratio haircut for the %d rules tried%s (Harvey and Liu): %s." % (hc["tested"], (
+                " (%d rules with no trades left out)" % (hc["rules"] - hc["tested"])) if hc["rules"] > hc["tested"] else "", (
+                "the highest annualized Sharpe ratio, %+.2f, falls to %+.2f under BHY (%.0f%% cut)" % (
+                    b["sharpe_year"], b["hsr_year_bhy"], 100 * b["cut_bhy"])) if b["sharpe"] > 0 else
+                "no rule has a Sharpe ratio above zero, so there is nothing to cut"))
         return text
     if key == "forward":
         F = read(folder, os.path.join("forward", FORWARD + ".json"))

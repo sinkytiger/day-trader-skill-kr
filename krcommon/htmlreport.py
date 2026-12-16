@@ -1437,8 +1437,8 @@ def rw_svg(rw, variants=None):
     s.append(halo(t(xt + (-10 if left_side else 10), yb + 26, tr("t 가 가장 큰 규칙 %+.2f", "largest t %+.2f") % top["t"],
                     12, INK, "end" if left_side else "start", 700)))
     s.append("<line x1='%d' x2='%d' y1='%d' y2='%d' stroke='%s'/>" % (L, L + pw, axis, axis, LINE))
-    s.append(t(L + pw, axis + 34, tr("t = 거래일별 평균 / 표준오차 →", "t = mean per session / standard error →"), 11, INK3,
-               "end"))
+    s.append(t(L + pw, axis + 34, tr("t = 거래일별 평균 / 표준오차 (자기상관 포함) →",
+                                     "t = mean per session / standard error (with autocorrelation) →"), 11, INK3, "end"))
     s.append("</svg>")
     return "".join(s)
 
@@ -1454,17 +1454,19 @@ def rw_block(lab, variants=None):
         "Testing the rules together (Romano-Wolf): %d of %d rules can be said to have an average above zero") % (
         (rw["tested"], rw["rejected"]) if _LANG[0] != "en" else (rw["rejected"], rw["tested"])))]
     out.append("<p class='sub'>%s</p>" % esc(tr(
-        "규칙마다 거래일별 비용 뺀 R 합 (거래 없는 날 0) 의 평균을 표준오차로 나눈 t 값입니다. 규칙이 많으면 실력이 없어도 "
-        "몇 개는 우연히 크게 나옵니다. 거래일을 통째로 %s번 다시 뽑아 같은 날 규칙끼리 닮은 정도를 그대로 두고, 실력 없는 규칙이 "
-        "하나라도 통과할 확률이 %s 를 넘지 않게 하는 단계별 검정을 했습니다 (Romano·Wolf 2005. 거래일이 많고 거래일끼리 독립이며 "
-        "같은 분포를 따를 때 근사적으로 성립합니다). 초록 선은 첫 단계 문턱으로, t 가 가장 큰 규칙은 이 선을 넘어야 통과합니다.",
-        "Each rule's t value is its average daily R after costs (0 on days with no trade) divided by its standard error. "
-        "With many rules, a few come out large by luck alone. Whole sessions are redrawn %s times, keeping how the rules "
-        "move together on the same day, and the rules are tested step by step so that the chance that any rule with no "
-        "skill passes stays at or below %s (Romano and Wolf 2005; this holds approximately with many sessions that are "
-        "independent and identically distributed). The green line is the first-step cut-off: the rule with the largest t "
-        "passes only if it clears it.") % (
-        format(rw.get("boot") or 0, ","), pct(rw.get("level") or 0))))
+        "규칙마다 거래일별 비용 뺀 R 합 (거래 없는 날 0) 의 평균을 표준오차 (거래일끼리 이어지는 정도까지 넣은 값) 로 나눈 "
+        "t 값입니다. 규칙이 많으면 실력이 없어도 몇 개는 우연히 크게 나옵니다. 거래일을 덩어리째 %s번 다시 뽑아 (정상 "
+        "부트스트랩, 덩어리 평균 길이 %g일) 같은 날 규칙끼리 닮은 정도는 그대로 두고 며칠씩 이어지는 흔들림은 어느 정도 감안하면서, "
+        "실력 없는 규칙이 하나라도 통과할 확률이 %s 를 넘지 않게 하는 단계별 검정을 했습니다 (Romano·Wolf 2005. 거래일이 많을 때 "
+        "근사적으로 성립합니다). 초록 선은 첫 단계 문턱으로, t 가 가장 큰 규칙은 이 선을 넘어야 통과합니다.",
+        "Each rule's t value is its average daily R after costs (0 on days with no trade) divided by its standard error, "
+        "which allows for how sessions follow one another. With many rules, a few come out large by luck alone. Sessions "
+        "are redrawn in blocks %s times (stationary bootstrap, average block length %g sessions): this keeps how the rules "
+        "move together on the same day and partly allows for runs of several days. The rules are tested step by step so "
+        "that the chance that any rule with no skill passes stays at or below %s (Romano and Wolf 2005; this holds "
+        "approximately with many sessions). The green line is the first-step cut-off: the rule with the largest t passes "
+        "only if it clears it.") % (
+        format(rw.get("boot") or 0, ","), round(1 / rw["q"], 2) if rw.get("q") else 1, pct(rw.get("level") or 0))))
     svg = rw_svg(rw, variants)
     if svg:
         out.append("<div class='chart'>%s</div>" % svg)
@@ -1612,6 +1614,230 @@ def spa_block(lab, variants=None):
     return "".join(out)
 
 
+def halo(svg_text):
+    """글자 뒤에 흰 테두리 (점과 겹쳐도 읽히게)."""
+    return svg_text.replace("<text ", "<text stroke='#fff' stroke-width='5' stroke-linejoin='round' paint-order='stroke' ", 1)
+
+
+def stack(xs, X, gap=10, spans=None):
+    """가로 자리가 가까운 점은 위로 쌓는다. spans 가 있으면 그 점은 (왼쪽 값, 오른쪽 값) 구간 전체를 차지한다
+    (깎인 샤프의 선이 다른 선·점과 겹치지 않게). (점마다 층, 가장 높은 층)."""
+    placed, levels = [], {}
+    for i in sorted(range(len(xs)), key=lambda i: xs[i]):
+        lo, hi = (spans or {}).get(i, (xs[i], xs[i]))
+        a, b = X(lo) - gap / 2.0, X(hi) + gap / 2.0
+        level = 0
+        while any(lv == level and a < q and p < b for p, q, lv in placed):
+            level += 1
+        placed.append((a, b, level))
+        levels[i] = level
+    return levels, max([lv for _, _, lv in placed] or [0])
+
+
+def mcs_svg(mc, variants=None):
+    """가장 좋은 것과 구별되지 않는 묶음 (MCS): 후보마다 거래일당 평균 R (찬 점은 묶음 안, 빈 점은 밖, 검은 점은 매매 안 함),
+    0 = 매매 안 함 (점선). 점에 마우스를 올리면 후보, 평균, MCS p."""
+    rows = mc.get("rows") or []
+    if not rows:
+        return None
+    lo, hi = r_range([r["mean"] for r in rows])
+    L, Rm = 12, 12
+    pw = W - L - Rm
+
+    def X(v):
+        return L + pw * (v - lo) / float(hi - lo)
+    levels, top_level = stack([r["mean"] for r in rows], X)
+    step = 10
+    yb = 78 + step * top_level
+    axis = yb + 46
+    H = axis + 40
+    pc = pct(1 - (mc.get("level") or 0))
+    s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (W, H, esc(tr(
+        "후보별 거래일당 평균 R 과 가장 좋은 것과 구별되지 않는 묶음", "Average R per session for each candidate, and the set "
+        "that cannot be told apart from the best")))]
+    zero_axis(s, X, lo, hi, 26, axis, axis + 18)
+    s.append(t(L, 16, tr("후보 %d개의 거래일당 평균 R (찬 점은 %s 묶음 안, 빈 점은 밖, 검은 점은 매매 안 함)",
+                         "Average R per session, %d candidates (filled: in the %s set; hollow: out; black: not trading)")
+               % (len(rows), pc), 13, INK, "start", 700))
+    right = X(0) > L + pw * 0.6
+    s.append(halo(t(X(0) + (-8 if right else 8), 44, tr("0 = 매매 안 함", "0 = not trading"), 12, INK,
+                    "end" if right else "start", 700)))
+    for i, r in enumerate(rows):
+        if r.get("no_trade"):
+            fill, stroke, rad = INK, "#fff", "5.5"
+        elif r.get("in_set"):
+            fill, stroke, rad = INK3, "#fff", "4.5"
+        else:
+            fill, stroke, rad = "#fff", INK3, "4.5"
+        s.append("<circle cx='%.1f' cy='%.1f' r='%s' fill='%s' stroke='%s' stroke-width='1.5'><title>%s</title></circle>"
+                 % (X(r["mean"]), yb - levels[i] * step, rad, fill, stroke,
+                    esc(tr("%s: 거래일당 평균 %+.3fR, MCS p %.3f (%s)", "%s: average %+.3fR per session, MCS p %.3f (%s)")
+                        % (rule_name(r["rule"], variants) if not r.get("no_trade") else tr("매매 안 함", "Not trading"),
+                           r["mean"], r["mcs_p"], tr("묶음 안", "in the set") if r.get("in_set") else tr("묶음 밖", "out")))))
+    out_ = [r for r in rows if not r.get("in_set")]
+    if out_:
+        edge = max(r["mean"] for r in out_)
+        xe = X(edge)
+        side = xe > L + pw * 0.6
+        s.append(halo(t(xe + (-10 if side else 10), yb + 26, tr("묶음 밖 가운데 가장 높은 평균 %+.3f",
+                                                                "highest average outside the set %+.3f") % edge,
+                        12, INK, "end" if side else "start", 700)))
+    s.append("<line x1='%d' x2='%d' y1='%d' y2='%d' stroke='%s'/>" % (L, L + pw, axis, axis, LINE))
+    s.append(t(L + pw, axis + 34, tr("거래일별 비용 뺀 R 합의 평균 →", "mean of daily R after costs →"), 11, INK3, "end"))
+    s.append("</svg>")
+    return "".join(s)
+
+
+def mcs_block(lab, variants=None):
+    """가장 좋은 것과 구별되지 않는 묶음 (lab.json 의 mcs). 풀이 글은 lab.py 가 쓴 mcs_text 를 그대로 옮긴다."""
+    mc = lab.get("mcs") or {}
+    rows = mc.get("rows") or []
+    if not rows:
+        return ""
+    pc = pct(1 - (mc.get("level") or 0))
+    out = ["<h3>%s</h3>" % esc(tr(
+        "가장 좋은 것과 구별되지 않는 묶음 (MCS): 매매 안 함 %s, 규칙 %d개 남음",
+        "Which candidates cannot be told apart from the best? (MCS): not trading %s, %d rules stay") % (
+        tr("묶음 안", "in the set") if mc.get("no_trade_in") else tr("묶음 밖", "out of the set"), mc.get("rules_in") or 0))]
+    out.append("<p class='sub'>%s</p>" % esc(tr(
+        "규칙 %d개와 매매 안 함을 놓고, 거래일별 비용 뺀 R 합의 참 평균이 가장 높은 것을 거래일이 많을 때 %s 이상의 확률로 "
+        "담는 묶음을 냅니다. 지금 묶음에서 가장 못한 것을 하나씩 지우다가 남은 것끼리 구별되지 않으면 멈춥니다 (Hansen·Lunde·"
+        "Nason 2011). 거래일은 덩어리째 %s번 다시 뽑았습니다 (정상 부트스트랩, 덩어리 평균 길이 %g일). 묶음 안에 있다고 좋은 "
+        "규칙이라는 뜻은 아닙니다. 자료가 적으면 구별할 힘이 없어 묶음이 커집니다.",
+        "Takes the %d rules plus not trading and builds a set that, with many sessions, holds the one with the highest "
+        "true average daily R after costs with probability %s or more. The worst candidate is removed one at a time "
+        "until the rest cannot be told apart (Hansen, Lunde and Nason 2011). Sessions are redrawn in blocks %s times "
+        "(stationary bootstrap, average block length %g sessions). Being in the set does not make a rule good: with "
+        "little data the test has little power to tell them apart, so the set stays large.") % (
+        mc.get("tested") or 0, pc, format(mc.get("boot") or 0, ","), round(1 / mc["q"], 2) if mc.get("q") else 1)))
+    svg = mcs_svg(mc, variants)
+    if svg:
+        out.append("<div class='chart'>%s</div>" % svg)
+    note = tr("MCS p 가 %.2f 이상이면 묶음 안입니다 (논문 정리 3). MCS p 는 그것이 가장 좋을 확률이 아닙니다. 다시 뽑을 때 시드 %s.",
+              "A candidate stays in the set when its MCS p is %.2f or more (the paper's Theorem 3). An MCS p is not the "
+              "probability that the candidate is the best. Redraw seed %s.") % (mc.get("level") or 0, mc.get("seed"))
+    if mc.get("skipped_few_days"):
+        note += tr(" 거래가 난 거래일이 %d일보다 적은 규칙 %d개는 뺐습니다.", " %d rules that traded on fewer than %d "
+                   "sessions are left out.") % ((mc["min_days"], mc["skipped_few_days"]) if _LANG[0] != "en" else
+                                                (mc["skipped_few_days"], mc["min_days"]))
+    if mc.get("skipped_flat"):
+        note += tr(" 거래일별 성적이 늘 같은 규칙 %d개는 뺐습니다.", " %d rules whose daily result never changed are left "
+                   "out.") % mc["skipped_flat"]
+    if mc.get("skipped_no_trades"):
+        note += tr(" 거래가 없는 규칙 %d개는 뺐습니다.", " %d rules with no trades are left out.") % mc["skipped_no_trades"]
+    out.append("<p class='note'>%s</p>" % esc(note))
+    if lab.get("mcs_text"):
+        out.append(quote(as_printed(("실험실이 쓴 MCS 풀이", "The lab's note on the model confidence set")), lab["mcs_text"]))
+    out.append(details(tr("후보 %d개의 MCS p 를 표로 보기", "See the %d candidates' MCS p values as a table") % len(rows), table(
+        [tr("후보", "Candidate"), tr("거래일당 평균 R", "Average R per session"), tr("MCS p", "MCS p"),
+         tr("지운 차례", "Removed at step"), tr("묶음 안", "In the set")],
+        [(rule_name(r["rule"], variants) if not r.get("no_trade") else tr("매매 안 함", "Not trading"), "%+.3f" % r["mean"],
+          "%.3f" % r["mcs_p"], "-" if r.get("t") is None else str(r["out_step"]),
+          tr("예", "yes") if r.get("in_set") else tr("아니오", "no")) for r in rows], "num")))
+    return "".join(out)
+
+
+def haircut_svg(hc, variants=None):
+    """여러 번 시험한 만큼 깎은 샤프 (Harvey·Liu): 규칙마다 연 환산 샤프 (회색 점), 샤프가 0 보다 큰 규칙은 BHY 로 깎은
+    샤프 (초록 점) 와 잇는 선. 점에 마우스를 올리면 규칙, 샤프, 깎은 샤프."""
+    rows = hc.get("rows") or []
+    if not rows:
+        return None
+    cut = [r for r in rows if "hsr_year_bhy" in r]
+    lo, hi = r_range([r["sharpe_year"] for r in rows] + [r["hsr_year_bhy"] for r in cut])
+    L, Rm = 12, 12
+    pw = W - L - Rm
+
+    def X(v):
+        return L + pw * (v - lo) / float(hi - lo)
+    spans = {i: (r["hsr_year_bhy"], r["sharpe_year"]) for i, r in enumerate(rows) if "hsr_year_bhy" in r}
+    levels, top_level = stack([r["sharpe_year"] for r in rows], X, spans=spans)
+    step = 10
+    yb = 78 + step * top_level
+    axis = yb + 46
+    H = axis + 40
+    s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (W, H, esc(tr(
+        "규칙별 연 환산 샤프와 여러 번 시험한 만큼 깎은 샤프", "Annualized Sharpe ratio for each rule, and the Sharpe ratio "
+        "after the multiple-testing haircut")))]
+    zero_axis(s, X, lo, hi, 26, axis, axis + 18)
+    s.append(t(L, 16, tr("규칙 %d개의 연 환산 샤프 (회색 점, 초록 점은 BHY 로 깎은 샤프)", "Annualized Sharpe ratio, %d rules "
+                         "(gray; green is after the BHY haircut)") % len(rows), 13, INK, "start", 700))
+    for i, r in enumerate(rows):
+        y = yb - levels[i] * step
+        if "hsr_year_bhy" in r:
+            s.append("<line x1='%.1f' x2='%.1f' y1='%.1f' y2='%.1f' stroke='%s' stroke-width='1.5'/>"
+                     % (X(r["sharpe_year"]), X(r["hsr_year_bhy"]), y, y, ACC))
+            s.append("<circle cx='%.1f' cy='%.1f' r='4.5' fill='%s' stroke='#fff' stroke-width='1.5'><title>%s</title></circle>"
+                     % (X(r["hsr_year_bhy"]), y, ACC, esc(tr("%s: BHY 로 깎은 샤프 %+.2f (%.0f%% 깎임)",
+                                                              "%s: Sharpe %+.2f after the BHY haircut (%.0f%% cut)") % (
+                         rule_name(r["rule"], variants), r["hsr_year_bhy"], 100 * r["cut_bhy"]))))
+        s.append("<circle cx='%.1f' cy='%.1f' r='4.5' fill='%s' stroke='#fff' stroke-width='1.5'><title>%s</title></circle>"
+                 % (X(r["sharpe_year"]), y, INK3, esc(tr("%s: 연 환산 샤프 %+.2f, 한 번 시험 p %.4f (거래 %d건)",
+                                                        "%s: annualized Sharpe %+.2f, single-test p %.4f (%d trades)") % (
+                     rule_name(r["rule"], variants), r["sharpe_year"], r["p"], r.get("trades") or 0))))
+    b = rows[0]
+    xb = X(b["sharpe_year"])
+    side = xb > L + pw * 0.6
+    if b["sharpe"] > 0:
+        label = tr("가장 높은 샤프 %+.2f → BHY %+.2f", "highest Sharpe %+.2f → BHY %+.2f") % (b["sharpe_year"], b["hsr_year_bhy"])
+    else:
+        label = tr("가장 높은 샤프 %+.2f: 0 이하라 깎을 것 없음", "highest Sharpe %+.2f: not above 0, nothing to cut") % (
+            b["sharpe_year"])
+    s.append(halo(t(xb + (-10 if side else 10), yb + 26, label, 12, INK, "end" if side else "start", 700)))
+    s.append("<line x1='%d' x2='%d' y1='%d' y2='%d' stroke='%s'/>" % (L, L + pw, axis, axis, LINE))
+    s.append(t(L + pw, axis + 34, tr("연 환산 샤프 (거래일 샤프 × √250) →", "annualized Sharpe (per-session Sharpe × √250) →"),
+               11, INK3, "end"))
+    s.append("</svg>")
+    return "".join(s)
+
+
+def haircut_block(lab, variants=None):
+    """여러 번 시험한 만큼 깎은 샤프 (lab.json 의 haircut). 풀이 글은 lab.py 가 쓴 haircut_text 를 그대로 옮긴다."""
+    hc = lab.get("haircut") or {}
+    rows = hc.get("rows") or []
+    if not rows:
+        return ""
+    b = rows[0]
+    if b["sharpe"] > 0:
+        head = tr("가장 높은 샤프 %+.2f → %+.2f (BHY, %.0f%% 깎임)", "highest Sharpe %+.2f → %+.2f (BHY, %.0f%% cut)") % (
+            b["sharpe_year"], b["hsr_year_bhy"], 100 * b["cut_bhy"])
+    else:
+        head = tr("샤프가 0 보다 큰 규칙이 없어 깎을 것 없음", "no rule has a Sharpe ratio above 0, nothing to cut")
+    out = ["<h3>%s</h3>" % esc(tr("여러 번 시험한 만큼 깎은 샤프 (Harvey·Liu): %s", "Sharpe ratio after the multiple-testing "
+                                  "haircut (Harvey and Liu): %s") % head)]
+    out.append("<p class='sub'>%s</p>" % esc(tr(
+        "규칙마다 샤프를 한 번만 시험했을 때의 p 로 바꾸고, 규칙 %d개를 시험한 만큼 p 를 키운 뒤 (본페로니, 홀름, BHY) 같은 p 를 "
+        "주는 샤프로 되돌립니다 (Harvey·Liu 2015). 흔히 쓰는 '반으로 깎기' 와 달리 깎는 몫은 샤프와 시험한 수에 따라 "
+        "달라집니다. 샤프가 0 보다 큰 규칙만 깎습니다.",
+        "Each rule's Sharpe ratio is turned into a single-test p value, the p value is raised for the %d rules tried "
+        "(Bonferroni, Holm, BHY), and it is turned back into the Sharpe ratio that would give that p (Harvey and Liu "
+        "2015). Unlike the usual 'cut it in half', how much is cut depends on the Sharpe ratio and on how many rules were "
+        "tried. Only rules with a Sharpe ratio above 0 are cut.") % hc.get("tested", 0)
+        + ((tr(" 거래가 없어 샤프를 못 낸 규칙 %d개는 뺐습니다.", " %d rules with no Sharpe ratio (no trades) are left out.")
+            % (hc["rules"] - hc["tested"])) if hc.get("rules", 0) > hc.get("tested", 0) else "")))
+    svg = haircut_svg(hc, variants)
+    if svg:
+        out.append("<div class='chart'>%s</div>" % svg)
+    note = tr("샤프는 5번 DSR 과 같습니다 (거래일 단위, 연 환산은 × √250). 논문은 롱숏 전략을 뒤집을 수 있어 양쪽 검정이지만, "
+              "비용 낸 단타 규칙은 뒤집어 거래할 수 없어 한쪽 (평균 > 0) 으로 봅니다. 조정 p 가 0.5 이상이면 깎은 샤프는 0 입니다.",
+              "The Sharpe ratio is the one in the deflated Sharpe section (per session; annualized × √250). The paper "
+              "uses a two-sided test because a long-short strategy can be reversed; a day-trading rule after costs "
+              "cannot, so the lab uses one side (average > 0). An adjusted p of 0.5 or more gives a cut Sharpe of 0.")
+    out.append("<p class='note'>%s</p>" % esc(note))
+    if lab.get("haircut_text"):
+        out.append(quote(as_printed(("실험실이 쓴 샤프 깎기 풀이", "The lab's note on the Sharpe haircut")), lab["haircut_text"]))
+
+    def hs(r, k):
+        return "%+.2f" % r["hsr_year_" + k] if ("hsr_year_" + k) in r else "-"
+    out.append(details(tr("규칙 %d개의 샤프와 깎은 샤프를 표로 보기", "See the %d rules' Sharpe ratios and haircuts as a table")
+                       % len(rows), table(
+        [tr("규칙", "Rule"), tr("연 환산 샤프", "Annualized Sharpe"), tr("한 번 시험 p", "Single-test p"),
+         tr("본페로니", "Bonferroni"), tr("홀름", "Holm"), "BHY", tr("평균 깎임", "Average cut")],
+        [(rule_name(r["rule"], variants), "%+.2f" % r["sharpe_year"], "%.4f" % r["p"], hs(r, "bonferroni"), hs(r, "holm"),
+          hs(r, "bhy"), pct(r["cut_avg"]) if "cut_avg" in r else "-") for r in rows], "num")))
+    return "".join(out)
+
+
 def lab_section(lab, head="h3"):
     oos, st = lab.get("oos") or {}, lab.get("settings") or {}
     table_ = lab.get("table") or []
@@ -1659,6 +1885,8 @@ def lab_section(lab, head="h3"):
     out.append(dsr_block(lab, variants))
     out.append(rw_block(lab, variants))
     out.append(spa_block(lab, variants))
+    out.append(mcs_block(lab, variants))
+    out.append(haircut_block(lab, variants))
     groups = knob_groups(table_)
     ksvg = knobs_svg(groups) if groups else None
     if ksvg:
