@@ -1819,7 +1819,7 @@ def haircut_block(lab, variants=None):
     svg = haircut_svg(hc, variants)
     if svg:
         out.append("<div class='chart'>%s</div>" % svg)
-    note = tr("샤프는 5번 DSR 과 같습니다 (거래일 단위, 연 환산은 × √250). 논문은 롱숏 전략을 뒤집을 수 있어 양쪽 검정이지만, "
+    note = tr("샤프는 DSR 칸의 샤프와 같습니다 (거래일 단위, 연 환산은 × √250). 논문은 롱숏 전략을 뒤집을 수 있어 양쪽 검정이지만, "
               "비용 낸 단타 규칙은 뒤집어 거래할 수 없어 한쪽 (평균 > 0) 으로 봅니다. 조정 p 가 0.5 이상이면 깎은 샤프는 0 입니다.",
               "The Sharpe ratio is the one in the deflated Sharpe section (per session; annualized × √250). The paper "
               "uses a two-sided test because a long-short strategy can be reversed; a day-trading rule after costs "
