@@ -1457,14 +1457,15 @@ def rw_block(lab, variants=None):
         "규칙마다 거래일별 비용 뺀 R 합 (거래 없는 날 0) 의 평균을 표준오차 (거래일끼리 이어지는 정도까지 넣은 값) 로 나눈 "
         "t 값입니다. 규칙이 많으면 실력이 없어도 몇 개는 우연히 크게 나옵니다. 거래일을 덩어리째 %s번 다시 뽑아 (정상 "
         "부트스트랩, 덩어리 평균 길이 %g일) 같은 날 규칙끼리 닮은 정도는 그대로 두고 며칠씩 이어지는 흔들림은 어느 정도 감안하면서, "
-        "실력 없는 규칙이 하나라도 통과할 확률이 %s 를 넘지 않게 하는 단계별 검정을 했습니다 (Romano·Wolf 2005. 거래일이 많을 때 "
-        "근사적으로 성립합니다). 초록 선은 첫 단계 문턱으로, t 가 가장 큰 규칙은 이 선을 넘어야 통과합니다.",
+        "실력 없는 규칙이 하나라도 통과할 확률이 %s 를 넘지 않게 하는 단계별 검정을 했습니다 (Romano·Wolf 2005. 논문은 거래일이 "
+        "많고 덩어리도 함께 길어질 때 이를 보였고, 여기서는 덩어리 길이를 고정해 근사입니다). 초록 선은 첫 단계 문턱으로, t 가 가장 큰 규칙은 이 선을 넘어야 통과합니다.",
         "Each rule's t value is its average daily R after costs (0 on days with no trade) divided by its standard error, "
         "which allows for how sessions follow one another. With many rules, a few come out large by luck alone. Sessions "
         "are redrawn in blocks %s times (stationary bootstrap, average block length %g sessions): this keeps how the rules "
         "move together on the same day and partly allows for runs of several days. The rules are tested step by step so "
-        "that the chance that any rule with no skill passes stays at or below %s (Romano and Wolf 2005; this holds "
-        "approximately with many sessions). The green line is the first-step cut-off: the rule with the largest t passes "
+        "that the chance that any rule with no skill passes stays at or below %s (Romano and Wolf 2005; the paper "
+        "shows this with many sessions and blocks that grow with them; here the block length is fixed, so it is "
+        "approximate). The green line is the first-step cut-off: the rule with the largest t passes "
         "only if it clears it.") % (
         format(rw.get("boot") or 0, ","), round(1 / rw["q"], 2) if rw.get("q") else 1, pct(rw.get("level") or 0))))
     svg = rw_svg(rw, variants)
@@ -1701,11 +1702,11 @@ def mcs_block(lab, variants=None):
         tr("묶음 안", "in the set") if mc.get("no_trade_in") else tr("묶음 밖", "out of the set"), mc.get("rules_in") or 0))]
     out.append("<p class='sub'>%s</p>" % esc(tr(
         "규칙 %d개와 매매 안 함을 놓고, 거래일별 비용 뺀 R 합의 참 평균이 가장 높은 것을 거래일이 많을 때 %s 이상의 확률로 "
-        "담는 묶음을 냅니다. 지금 묶음에서 가장 못한 것을 하나씩 지우다가 남은 것끼리 구별되지 않으면 멈춥니다 (Hansen·Lunde·"
+        "담는 묶음을 냅니다 (덩어리 길이를 고정하니 근사). 지금 묶음에서 가장 못한 것을 하나씩 지우다가 남은 것끼리 구별되지 않으면 멈춥니다 (Hansen·Lunde·"
         "Nason 2011). 거래일은 덩어리째 %s번 다시 뽑았습니다 (정상 부트스트랩, 덩어리 평균 길이 %g일). 묶음 안에 있다고 좋은 "
         "규칙이라는 뜻은 아닙니다. 자료가 적으면 구별할 힘이 없어 묶음이 커집니다.",
         "Takes the %d rules plus not trading and builds a set that, with many sessions, holds the one with the highest "
-        "true average daily R after costs with probability %s or more. The worst candidate is removed one at a time "
+        "true average daily R after costs with probability %s or more (approximately, as the block length is fixed). The worst candidate is removed one at a time "
         "until the rest cannot be told apart (Hansen, Lunde and Nason 2011). Sessions are redrawn in blocks %s times "
         "(stationary bootstrap, average block length %g sessions). Being in the set does not make a rule good: with "
         "little data the test has little power to tell them apart, so the set stays large.") % (
