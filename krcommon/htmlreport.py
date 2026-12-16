@@ -1456,13 +1456,14 @@ def rw_block(lab, variants=None):
     out.append("<p class='sub'>%s</p>" % esc(tr(
         "규칙마다 거래일별 비용 뺀 R 합 (거래 없는 날 0) 의 평균을 표준오차로 나눈 t 값입니다. 규칙이 많으면 실력이 없어도 "
         "몇 개는 우연히 크게 나옵니다. 거래일을 통째로 %s번 다시 뽑아 같은 날 규칙끼리 닮은 정도를 그대로 두고, 실력 없는 규칙이 "
-        "하나라도 통과할 확률이 %s 를 넘지 않게 하는 단계별 검정을 했습니다 (Romano·Wolf 2005. 거래일이 많고 거래일끼리 독립일 "
-        "때 성립합니다). 초록 선은 첫 단계 문턱으로, t 가 가장 큰 규칙은 이 선을 넘어야 통과합니다.",
+        "하나라도 통과할 확률이 %s 를 넘지 않게 하는 단계별 검정을 했습니다 (Romano·Wolf 2005. 거래일이 많고 거래일끼리 독립이며 "
+        "같은 분포를 따를 때 근사적으로 성립합니다). 초록 선은 첫 단계 문턱으로, t 가 가장 큰 규칙은 이 선을 넘어야 통과합니다.",
         "Each rule's t value is its average daily R after costs (0 on days with no trade) divided by its standard error. "
         "With many rules, a few come out large by luck alone. Whole sessions are redrawn %s times, keeping how the rules "
         "move together on the same day, and the rules are tested step by step so that the chance that any rule with no "
-        "skill passes stays at or below %s (Romano and Wolf 2005; this holds with many sessions that are independent of "
-        "each other). The green line is the first-step cut-off: the rule with the largest t passes only if it clears it.") % (
+        "skill passes stays at or below %s (Romano and Wolf 2005; this holds approximately with many sessions that are "
+        "independent and identically distributed). The green line is the first-step cut-off: the rule with the largest t "
+        "passes only if it clears it.") % (
         format(rw.get("boot") or 0, ","), pct(rw.get("level") or 0))))
     svg = rw_svg(rw, variants)
     if svg:
@@ -1488,6 +1489,126 @@ def rw_block(lab, variants=None):
         [tr("규칙", "Rule"), tr("t 값", "t value"), tr("조정 p", "Adjusted p"), tr("거래", "Trades"), tr("통과", "Passed")],
         [(rule_name(r["rule"], variants), "%+.2f" % r["t"], "%.3f" % r["p_adj"], format(r.get("trades") or 0, ","),
           tr("예", "yes") if r.get("reject") else tr("아니오", "no")) for r in rows], "num")))
+    return "".join(out)
+
+
+def spa_svg(sp, variants=None):
+    """가장 좋은 규칙이 매매 안 함보다 나은가 (Hansen SPA): 규칙마다 t 값 (점 하나가 규칙 하나, 평균이 뚜렷이 0 아래인
+    규칙은 빈 점), 그 경계 (회색 점선), 0 = 매매 안 함 (점선), 통계량이 0 보다 크면 5% 문턱 (초록 선).
+    점에 마우스를 올리면 규칙, t 값, 거래일당 평균."""
+    rows = sp.get("rows") or []
+    if not rows or sp.get("cut") is None:
+        return None
+    cut = -sp["cut"]
+    crit = (sp.get("crit") or {}).get("consistent") if sp.get("above_zero") else None
+    lo, hi = r_range([r["t"] for r in rows] + [cut] + ([crit] if crit is not None else []))
+    L, Rm = 12, 12
+    pw = W - L - Rm
+
+    def X(v):
+        return L + pw * (v - lo) / float(hi - lo)
+
+    def halo(svg_text):
+        return svg_text.replace("<text ", "<text stroke='#fff' stroke-width='5' stroke-linejoin='round' paint-order='stroke' ", 1)
+
+    def side(x):
+        return x > L + pw * 0.6
+    placed, levels = [], {}
+    for i in sorted(range(len(rows)), key=lambda i: rows[i]["t"]):
+        level = 0
+        while any(abs(X(rows[i]["t"]) - X(u)) < 10 and lv == level for u, lv in placed):
+            level += 1
+        placed.append((rows[i]["t"], level))
+        levels[i] = level
+    step = 10
+    yb = 96 + step * max([lv for _, lv in placed] or [0])
+    axis = yb + 46
+    H = axis + 40
+    s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (W, H, esc(tr(
+        "규칙별 t 값과 매매 안 함 (0), 평균이 뚜렷이 0 아래인 경계", "t value for each rule against not trading (0), and the "
+        "line below which a rule's average is clearly under zero")))]
+    zero_axis(s, X, lo, hi, 26, axis, axis + 18)
+    s.append(t(L, 16, tr("규칙 %d개의 t 값 (점 하나가 규칙 하나, 빈 점은 평균이 뚜렷이 0 아래)", "t value, %d rules (one dot "
+                         "per rule; hollow dots have an average clearly below zero)") % len(rows), 13, INK, "start", 700))
+    s.append("<line x1='%.1f' x2='%.1f' y1='30' y2='%d' stroke='%s' stroke-width='1.5' stroke-dasharray='2 3'/>"
+             % (X(cut), X(cut), axis, INK3))
+    s.append(halo(t(X(cut) + (-8 if side(X(cut)) else 8), 44, tr("뚜렷이 0 아래 경계 %+.2f", "clearly-below-zero line %+.2f")
+                    % cut, 12, INK2, "end" if side(X(cut)) else "start")))
+    s.append(halo(t(X(0) + (-8 if side(X(0)) else 8), 62, tr("0 = 매매 안 함", "0 = not trading"), 12, INK,
+                    "end" if side(X(0)) else "start", 700)))
+    if crit is not None:
+        s.append("<line x1='%.1f' x2='%.1f' y1='30' y2='%d' stroke='%s' stroke-width='2'/>" % (X(crit), X(crit), axis, ACC))
+        s.append(halo(t(X(crit) + (-8 if side(X(crit)) else 8), 80, tr("5%% 문턱 %+.2f", "5%% cut-off %+.2f") % crit, 12, INK,
+                        "end" if side(X(crit)) else "start", 700)))
+    for i, r in enumerate(rows):
+        s.append("<circle cx='%.1f' cy='%.1f' r='4.5' fill='%s' stroke='%s' stroke-width='1.5'><title>%s</title></circle>"
+                 % (X(r["t"]), yb - levels[i] * step, "#fff" if r.get("poor") else INK3, INK3 if r.get("poor") else "#fff",
+                    esc(tr("%s: t %+.2f, 거래일당 평균 %+.3fR (거래 %d건)", "%s: t %+.2f, average %+.3fR per session (%d trades)")
+                        % (rule_name(r["rule"], variants), r["t"], r["mean"], r.get("trades") or 0))))
+    top = rows[0]
+    xt = X(top["t"])
+    s.append(halo(t(xt + (-10 if side(xt) else 10), yb + 26, tr("t 가 가장 큰 규칙 %+.2f", "largest t %+.2f") % top["t"],
+                    12, INK, "end" if side(xt) else "start", 700)))
+    s.append("<line x1='%d' x2='%d' y1='%d' y2='%d' stroke='%s'/>" % (L, L + pw, axis, axis, LINE))
+    s.append(t(L + pw, axis + 34, tr("t = 거래일별 평균 / 표준오차 (자기상관 포함) →",
+                                     "t = mean per session / standard error (with autocorrelation) →"), 11, INK3, "end"))
+    s.append("</svg>")
+    return "".join(s)
+
+
+def spa_block(lab, variants=None):
+    """가장 좋은 규칙이 매매 안 함보다 나은가 (lab.json 의 spa). 풀이 글은 lab.py 가 쓴 spa_text 를 그대로 옮긴다."""
+    sp = lab.get("spa") or {}
+    rows = sp.get("rows") or []
+    if not rows:
+        return ""
+    out = ["<h3>%s</h3>" % esc(tr(
+        "가장 좋은 규칙이 매매 안 함보다 나은가 (Hansen SPA): %s",
+        "Does the best rule beat not trading? (Hansen SPA): %s") % (
+        tr("나은 규칙이 있다고 말할 수 있음 (%s 수준)", "some rule can be shown to (%s level)") % pct(sp.get("level") or 0)
+        if sp.get("reject") else
+        tr("나은 규칙이 있다고 말할 수 없음", "no rule can be shown to")))]
+    out.append("<p class='sub'>%s</p>" % esc(tr(
+        "규칙 %d개 가운데 거래일별 비용 뺀 R 합의 참 평균 (기대값) 이 0 (매매 안 함) 보다 크다고 말할 수 있는 규칙이 하나라도 "
+        "있는지 한 번에 봅니다. 거래일을 덩어리째 %s번 다시 뽑아 (정상 부트스트랩, 덩어리 평균 길이 %g일) 같은 날 규칙끼리 닮은 "
+        "정도는 그대로 두고, 며칠씩 이어지는 흔들림은 어느 정도 감안합니다. 평균이 뚜렷이 0 아래인 규칙은 문턱을 잡을 때 제 "
+        "평균대로 두어, 나쁜 규칙이 많아도 문턱이 덜 올라가게 합니다 (Hansen 2005). 어느 규칙이 나은지까지는 말하지 않습니다.",
+        "One test of whether any of the %d rules can be shown to have a true (expected) average daily R after costs above "
+        "0 (not trading). Sessions are redrawn in blocks %s times (stationary bootstrap, average block length %g "
+        "sessions): this keeps how the rules move together on the same day and partly allows for runs of several days. "
+        "Rules whose average is clearly below zero keep their own average when the cut-off is set, so many poor rules "
+        "raise it less (Hansen 2005). The test does not say which rule is better.") % (sp["tested"], format(sp.get("boot") or 0, ","), round(1 / sp["q"], 2) if sp.get("q") else 0)))
+    svg = spa_svg(sp, variants)
+    if svg:
+        out.append("<div class='chart'>%s</div>" % svg)
+    pv = sp.get("p") or {}
+    note = tr("p 값 %.3f (하한 %.3f, 모든 규칙의 평균을 0 으로 둔 상한 %.3f), %s 이하이면 나은 규칙이 있다고 봅니다. "
+              "다시 뽑을 때 시드 %s.",
+              "p value %.3f (lower %.3f; upper %.3f with every rule's average set to 0); %s or less means some rule beats "
+              "not trading. Redraw seed %s.") % (
+        pv.get("consistent", 1), pv.get("lower", 1), pv.get("upper", 1), pct(sp.get("level") or 0), sp.get("seed"))
+    if not sp.get("above_zero"):
+        note += tr(" 평균이 0 보다 큰 규칙이 없으면 통계량이 0 이고, 논문 (2.2절) 은 이때 기각하지 않는다고 적었습니다. p 1 은 "
+                   "실험실이 그 경우에 적는 값입니다.",
+                   " With no rule above zero the statistic is 0, and the paper (section 2.2) says not to reject then; p = 1 "
+                   "is what the lab writes in that case.")
+    if sp.get("skipped_few_days"):
+        note += tr(" 거래가 난 거래일이 %d일보다 적은 규칙 %d개는 뺐습니다.", " %d rules that traded on fewer than %d "
+                   "sessions are left out.") % ((sp["min_days"], sp["skipped_few_days"]) if _LANG[0] != "en" else
+                                                (sp["skipped_few_days"], sp["min_days"]))
+    if sp.get("skipped_flat"):
+        note += tr(" 거래일별 성적이 늘 같은 규칙 %d개는 뺐습니다.", " %d rules whose daily result never changed are left "
+                   "out.") % sp["skipped_flat"]
+    if sp.get("skipped_no_trades"):
+        note += tr(" 거래가 없는 규칙 %d개는 뺐습니다.", " %d rules with no trades are left out.") % sp["skipped_no_trades"]
+    out.append("<p class='note'>%s</p>" % esc(note))
+    if lab.get("spa_text"):
+        out.append(quote(as_printed(("실험실이 쓴 SPA 풀이", "The lab's note on the SPA test")), lab["spa_text"]))
+    out.append(details(tr("규칙 %d개의 t 값을 표로 보기", "See the %d rules' t values as a table") % len(rows), table(
+        [tr("규칙", "Rule"), tr("t 값", "t value"), tr("거래일당 평균 R", "Average R per session"), tr("거래", "Trades"),
+         tr("뚜렷이 0 아래", "Clearly below zero")],
+        [(rule_name(r["rule"], variants), "%+.2f" % r["t"], "%+.3f" % r["mean"], format(r.get("trades") or 0, ","),
+          tr("예", "yes") if r.get("poor") else tr("아니오", "no")) for r in rows], "num")))
     return "".join(out)
 
 
@@ -1537,6 +1658,7 @@ def lab_section(lab, head="h3"):
     out.append(pbo_block(lab, variants))
     out.append(dsr_block(lab, variants))
     out.append(rw_block(lab, variants))
+    out.append(spa_block(lab, variants))
     groups = knob_groups(table_)
     ksvg = knobs_svg(groups) if groups else None
     if ksvg:

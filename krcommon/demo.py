@@ -295,6 +295,11 @@ def en_summary(folder, key):
             text += (" Testing the %d rules together (Romano-Wolf stepdown, sessions redrawn %s times): %s can be shown "
                      "to have an average above zero once the number of rules is allowed for." % (
                          rw["tested"], format(rw["boot"], ","), "none" if not rw["rejected"] else rw["rejected"]))
+        sp = L.get("spa") or {}
+        if sp.get("rows"):
+            text += (" Hansen's test for superior predictive ability (sessions redrawn in blocks %s times): %s." % (
+                format(sp["boot"], ","), "some rule can be shown to beat not trading at the 5%% level (p %.3f)" % sp["p"]["consistent"] if sp["reject"]
+                else "no rule can be shown to beat not trading"))
         return text
     if key == "forward":
         F = read(folder, os.path.join("forward", FORWARD + ".json"))

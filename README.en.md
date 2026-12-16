@@ -100,7 +100,8 @@ EN: Strategy lab: 48 opening-range rules on 2 stocks and 62 sessions. Each round
     Sharpe is above zero is 0.0%. No track record length would show that at 95% with this Sharpe
     (minimum track record length). Testing the 48 rules together (Romano-Wolf stepdown, sessions
     redrawn 1,000 times): none can be shown to have an average above zero once the number of rules
-    is allowed for.
+    is allowed for. Hansen's test for superior predictive ability (sessions redrawn in blocks 1,000
+    times): no rule can be shown to beat not trading.
 
 EN: Forward test: round 1 of the lab picked ORB15 mid-stop 1R cost-filter from data up to
     2026-09-08. The demo locks that rule the same evening and applies it only to later sessions
@@ -120,10 +121,10 @@ and the demo do not.
 The demo also writes `trader-kr-demo/trader-kr/report.html`, and with `--en` an English copy, `report.en.html`: the
 same results as one page of charts. It shows the price band of the replays (hover to see the numbers at
 each time), the R of each trade when the same rule is applied to past sessions and its target share (95% CI against
-break-even; when one 5-minute bar touches both the stop and the target, its 1-minute bars decide which came first), the limit that set the share count, the risk check, the journal and six lab charts (one dot per rule;
+break-even; when one 5-minute bar touches both the stop and the target, its 1-minute bars decide which came first), the limit that set the share count, the risk check, the journal and seven lab charts (one dot per rule;
 train against test score for each walk-forward round; where the rule picked on one half of the sessions ranked on the
 other half, the probability of backtest overfitting; each rule's Sharpe against the highest Sharpe expected with no
-skill, the deflated Sharpe ratio; each rule's t value against the first cut-off of the Romano-Wolf stepdown test; score by each setting that makes up a rule). Journal trends
+skill, the deflated Sharpe ratio; each rule's t value against the first cut-off of the Romano-Wolf stepdown test; each rule's t value against not trading and the clearly-below-zero line of Hansen's SPA test; score by each setting that makes up a rule). Journal trends
 (cumulative R after costs, rule breaks per week, what the costs took) need many trades, so the demo builds a
 synthetic example journal from the 49 trades the time machine got by applying the same rule to past sessions, with
 six late entries, two ignored stops and one missed flat-by time mixed in on purpose. The price band, past trades,
@@ -162,7 +163,7 @@ and press Show Preview at the top right of the editor (the Live Preview extensio
 | `/trader-kr-risk` | PASS / BLOCK: exchange warnings, volatility interruptions, halts, entries outside the window, limit breaches, risk too small for the costs |
 | `/trader-kr-broker` | Paper orders on Korea Investment & Securities only. A buy needs a risk-check PASS, a "yes" in chat and a tool approval card. Rests a limit order at the target after the fill; `watch` guards the stop and the flat-by time |
 | `/trader-kr-journal` | Logs real entries and exits and counts late entries, stops not honored, missed flat-by times and costs. Reads fills placed in the Toss app from your own account (read-only) and shows how far holdings are from their stops |
-| `/trader-kr-lab` | Picks among 48 rules on 120 sessions and checks the pick on the next 20, with the Holm correction for luck, and reports the probability of backtest overfitting (PBO, CSCV) next to how often the pick lost, the deflated Sharpe ratio (DSR) and minimum track record length (MinTRL) of the best-looking rule, and a Romano-Wolf stepdown test of the rules together. Can lock one rule and score only the sessions after the lock |
+| `/trader-kr-lab` | Picks among 48 rules on 120 sessions and checks the pick on the next 20, with the Holm correction for luck, and reports the probability of backtest overfitting (PBO, CSCV) next to how often the pick lost, the deflated Sharpe ratio (DSR) and minimum track record length (MinTRL) of the best-looking rule, a Romano-Wolf stepdown test of the rules together, and Hansen's test for superior predictive ability (SPA) of whether the best rule beats not trading. Can lock one rule and score only the sessions after the lock |
 | `/trader-kr-invest` | Sixteen strategies rebalanced monthly or quarterly (momentum, low volatility, small caps, 52-week highs, trend timing and more) on survivorship-free KRX daily data since 2010, against a cap-weighted top-300 benchmark after costs. `value.py` tests 17 value, quality and risk-flag rules on DART annual reports as they were filed at the time, dividends included, rebalanced each April; `value.py forward` locks rules now and scores only later months. Never prints what to buy now |
 | `/trader-kr-masters` | Scores one company against 8 Graham, 7 Buffett and 6 Lynch criteria from DART annual reports (2015 on) and KRX market caps, with a thesis tracker. `implied.py` backs out what today's market cap assumes: P/E, P/B and yield bands, a reverse DCF, the required ROE. No buy or sell signals |
 

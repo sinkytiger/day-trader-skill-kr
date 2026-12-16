@@ -160,7 +160,7 @@ class FromDemo(unittest.TestCase):
         self.assertNotIn(htmlreport.NOTE_SYNTH, page)
         en = htmlreport.english(htmlreport.lab_page, self.k("lab.json"), d)
         self.assertEqual(korean_left(en, [low["verdict_text"], syn["verdict_text"], lab["verdict"], lab["pbo_text"],
-                                              lab["dsr_text"], lab["rw_text"]]), [])
+                                              lab["dsr_text"], lab["rw_text"], lab["spa_text"]]), [])
         self.assertIn("ORB15 low-stop 1.5R", en)
 
     def test_lab_command_needs_a_lab_file_or_a_lock(self):
@@ -257,7 +257,7 @@ class FromDemo(unittest.TestCase):
             res = rk["results"][0]
             allowed += res["info"] + res["warnings"] + res["reasons"]
         lab = read(self.k("lab.json"))
-        allowed += [lab["verdict"], lab["pbo_text"], lab["dsr_text"], lab["rw_text"]]   # 실험실 판정과 풀이 (파일 그대로)
+        allowed += [lab["verdict"], lab["pbo_text"], lab["dsr_text"], lab["rw_text"], lab["spa_text"]]   # 실험실 판정과 풀이 (파일 그대로)
         return allowed
 
     def test_time_machine_counts_same_bar_replays(self):
@@ -394,6 +394,22 @@ class FromDemo(unittest.TestCase):
         self.assertEqual(htmlreport.rw_block({}), "")                 # rw 가 없는 예전 lab.json
         passed = dict(rw, rejected=1, rows=[dict(rw["rows"][0], reject=True)] + rw["rows"][1:])
         self.assertEqual(htmlreport.rw_svg(passed).count("fill='%s'" % htmlreport.ACC), 1)
+        sp = lab["spa"]                                              # 가장 좋은 규칙이 매매 안 함보다 나은가: 글은 lab.json 그대로
+        self.assertIn("가장 좋은 규칙이 매매 안 함보다 나은가 (Hansen SPA): 나은 규칙이 있다고 말할 수 없음", ko)
+        self.assertIn("Does the best rule beat not trading? (Hansen SPA): no rule can be shown to", en)
+        self.assertIn(htmlreport.esc(lab["spa_text"]), ko)
+        svg = htmlreport.spa_svg(sp)
+        self.assertEqual(svg.count("<circle"), sp["tested"])                                # 점 하나가 규칙 하나
+        self.assertEqual(svg.count("fill='#fff'"), sp["poor"])                              # 빈 점은 뚜렷이 0 아래
+        self.assertIn("뚜렷이 0 아래 경계 %+.2f" % -sp["cut"], ko)
+        self.assertEqual(sp["stat"], 0)                                                     # 데모는 0 보다 큰 규칙이 없다
+        self.assertNotIn("stroke='%s' stroke-width='2'" % htmlreport.ACC, svg)              # 그래서 초록 문턱 선이 없다
+        self.assertIn("p 1 은 실험실이 그 경우에 적는 값입니다", ko)
+        better = dict(sp, stat=2.1, above_zero=True, reject=True, crit=dict(sp["crit"], consistent=1.7),
+                      rows=[dict(sp["rows"][0], t=2.1, poor=False)] + sp["rows"][1:])
+        self.assertIn("5% 문턱 +1.70", htmlreport.spa_svg(better))
+        self.assertIn("나은 규칙이 있다고 말할 수 있음", htmlreport.spa_block({"spa": better}))
+        self.assertEqual(htmlreport.spa_block({}), "")                # spa 가 없는 예전 lab.json
         self.assertIn(htmlreport.NOTE_SYNTH, ko)
         self.assertNotIn(htmlreport.NOTE_TOSS, ko)
         self.assertIn("forward/%s.json" % demo.FORWARD, ko)       # 출처 줄은 데모 폴더 기준

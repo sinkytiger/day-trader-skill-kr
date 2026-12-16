@@ -612,6 +612,137 @@ class RomanoWolf(unittest.TestCase):
         self.assertNotIn("Romano", lab.verdict(res))                   # 판정 문장은 그대로
 
 
+class SuperiorAbility(unittest.TestCase):
+    """가장 좋은 규칙이 매매 안 함보다 나은가 (Hansen 2005 SPA)."""
+    make = staticmethod(RomanoWolf.make)
+
+    def test_kernel_variance(self):
+        """372쪽 식: q = 1 이면 κ 가 모두 0 이라 γ0 (나눗셈 n) 만 남는다. 작은 예는 손으로 푼 값과 같다."""
+        xs = [1.0, -2.0, 0.5, 3.0, -1.5]
+        self.assertAlmostEqual(lab.spa_omega2(xs, 1.0), statistics.pvariance(xs), places=12)
+        n, q, m = 5, 0.25, statistics.mean(xs)
+        c = [x - m for x in xs]
+        want = sum(v * v for v in c) / n
+        for i in range(1, n):
+            kap = (n - i) / n * (1 - q) ** i + i / n * (1 - q) ** (n - i)
+            want += 2 * kap * sum(c[j] * c[j + i] for j in range(n - i)) / n
+        self.assertAlmostEqual(lab.spa_omega2(xs, q), want, places=12)
+
+    def test_kernel_is_the_bootstrap_variance(self):
+        """논문은 ω² 로 '부트스트랩의 모집단 값' 을 쓴다: 정상 부트스트랩으로 직접 다시 뽑은 평균의 분산과 맞는다."""
+        import random
+        rng0, xs, prev = random.Random(3), [], 0.0
+        for _ in range(30):
+            prev = 0.6 * prev + rng0.gauss(0, 1)
+            xs.append(prev)
+        rng = random.Random(11)
+        means = [sum(xs[i] for i in lab.stationary_indices(30, 0.25, rng)) / 30 for _ in range(40000)]
+        self.assertAlmostEqual(30 * statistics.pvariance(means) / lab.spa_omega2(xs, 0.25), 1.0, delta=0.03)
+
+    def test_stationary_indices(self):
+        import random
+        rng = random.Random(1)
+        idx = lab.stationary_indices(50, 1e-9, rng)                   # 새 덩어리를 거의 안 연다: 이어진 거래일, 끝 다음은 처음
+        self.assertEqual(idx, [(idx[0] + j) % 50 for j in range(50)])
+        runs = []
+        for _ in range(400):
+            idx = lab.stationary_indices(60, 0.25, rng)
+            runs.append(1 + sum(1 for a, b in zip(idx, idx[1:]) if b != (a + 1) % 60))
+        self.assertAlmostEqual(statistics.mean(runs), 1 + 59 * 0.25 * 59 / 60.0, delta=0.6)   # 새로 연 횟수 ≈ (n-1)q
+
+    def test_finds_a_better_rule(self):
+        trades, dates = self.make(seed=5, means=(0.45, 0, 0, 0, -0.5, -1.0))
+        names = ["s1", "n1", "n2", "n3", "p1", "p2"]
+        sp = lab.spa(trades, dates, names)
+        self.assertTrue(sp["reject"])
+        self.assertLessEqual(sp["p"]["consistent"], 0.05)
+        self.assertEqual(sp["rows"][0]["rule"], "s1")
+        self.assertEqual((sp["tested"], sp["sessions"], sp["boot"], sp["q"]), (6, 120, 1000, 0.25))
+        self.assertGreaterEqual(sp["stat"], sp["crit"]["consistent"])  # 초록 선 이상이면 통과
+        self.assertEqual(lab.spa(trades, dates, names), sp)              # 시드 고정: 같은 답
+        s1 = lab.session_series(trades[0], dates)
+        self.assertEqual(sp["rows"][0]["t"], round(math.sqrt(120) * statistics.mean(s1) / math.sqrt(lab.spa_omega2(s1, 0.25)), 3))
+        self.assertAlmostEqual(sp["stat"], sp["rows"][0]["t"], places=3)
+
+    def test_order_of_the_three_p_values(self):
+        """p 값은 하한 ≤ 일관 ≤ 상한 (371쪽: μ̂^l 의 p 는 너그러운 검정. 표 6: .571 / .741 / .903).
+        같은 다시 뽑기에서는 g_l ≥ g_c ≥ g_u 라 늘 그렇다."""
+        for seed in range(5, 11):
+            trades, dates = self.make(seed=seed, means=(0.2, 0.1, 0, -0.3, -0.8, -1.5))
+            sp = lab.spa(trades, dates, ["a", "b", "c", "d", "e", "f"])
+            p, c = sp["p"], sp["crit"]
+            self.assertTrue(p["lower"] <= p["consistent"] <= p["upper"], seed)
+            self.assertTrue(c["lower"] <= c["consistent"] <= c["upper"], seed)
+            self.assertEqual(sp["reject"], sp["stat"] > 0 and sp["stat"] >= c["consistent"], seed)
+
+    def test_poor_rules_do_not_raise_the_bar(self):
+        """논문의 요점: 아주 나쁜 규칙을 더 넣어도 SPA_c 의 p 와 문턱은 그대로이고, 모두 평균 0 으로 둔 상한은 올라간다."""
+        trades, dates = self.make(seed=6, means=(0.3, 0, 0))
+        a = lab.spa(trades, dates, ["s1", "n1", "n2"])
+        bad, _ = self.make(seed=7, means=(-2.0,) * 6)
+        b = lab.spa(trades + bad, dates, ["s1", "n1", "n2"] + ["p%d" % i for i in range(6)])
+        self.assertEqual(b["poor"], 6)
+        self.assertTrue(all(r["poor"] for r in b["rows"] if r["rule"].startswith("p")))
+        self.assertEqual(a["p"]["consistent"], b["p"]["consistent"])
+        self.assertEqual(a["crit"]["consistent"], b["crit"]["consistent"])
+        self.assertGreater(b["crit"]["upper"], a["crit"]["upper"])
+        self.assertGreaterEqual(b["p"]["upper"], a["p"]["upper"])
+
+    def test_no_rule_above_zero(self):
+        """2.2절: 모든 평균이 0 이하면 통계량 0, 기각하지 않는다 (p 1). 문턱 숫자는 글에 적지 않는다."""
+        trades, dates = self.make(seed=5, means=(-0.4, -0.6, -0.8))
+        sp = lab.spa(trades, dates, ["a", "b", "c"])
+        self.assertEqual(sp["stat"], 0)
+        self.assertEqual(sp["p"], {"lower": 1.0, "consistent": 1.0, "upper": 1.0})
+        self.assertFalse(sp["reject"])
+        text = " ".join(lab.spa_lines(sp))
+        self.assertIn("평균이 0 보다 큰 규칙이 하나도 없어 통계량이 0 입니다. 논문 (2.2절) 은 이때 기각하지 않는다고 적었고, "
+                      "실험실은 p 를 1 로 적습니다.", text)
+        self.assertFalse(sp["above_zero"])
+        self.assertNotIn("5% 문턱", text)
+
+    def test_texts(self):
+        trades, dates = self.make(seed=5, means=(0.45, 0, 0, 0, -0.5, -1.0))
+        sp = lab.spa(trades, dates, ["s1", "n1", "n2", "n3", "p1", "p2"])
+        text = " ".join(lab.spa_lines(sp))
+        self.assertIn("매매 안 함보다 나은 규칙이 있다고 5%% 수준에서 말할 수 있습니다 (p %.3f). t 가 가장 큰 규칙은 s1"
+                      % sp["p"]["consistent"], text)
+        self.assertIn("어느 규칙인지는 말하지 않습니다", text)
+        self.assertIn("덩어리 평균 길이를 논문 실증처럼 4일로 고정했습니다", text)
+        tiny = dict(sp, stat=0.0, above_zero=True)                    # 반올림해 0 이어도 0 보다 컸으면 '0' 이라 쓰지 않는다
+        self.assertNotIn("통계량이 0 입니다", " ".join(lab.spa_lines(tiny)))
+        self.assertIn("이번 자료의 5%% 문턱은 t %+.2f 이고, 모든 규칙의 평균을 0 으로 두면 %+.2f 입니다." % (
+            sp["crit"]["consistent"], sp["crit"]["upper"]), text)
+        trades, dates = self.make(seed=8, means=(0.02, 0, 0, 0))
+        sp = lab.spa(trades, dates, ["n1", "n2", "n3", "n4"])
+        self.assertGreater(sp["stat"], 0)
+        self.assertFalse(sp["reject"])
+        self.assertIn("매매 안 함보다 낫다고 말할 수 있는 규칙이 없습니다. t 가 가장 큰 규칙은 %s" % sp["rows"][0]["rule"],
+                      " ".join(lab.spa_lines(sp)))
+
+    def test_skips_and_not_computed(self):
+        trades, dates = self.make(seed=5)
+        few = [{"date": d, "R_net": 1.0} for d in dates[:9]]
+        sp = lab.spa(trades + [few, []], dates, RomanoWolf.NAMES + ["few", "none"])
+        self.assertEqual((sp["rules"], sp["tested"], sp["skipped_few_days"], sp["skipped_no_trades"]), (10, 8, 1, 1))
+        self.assertIn("(거래일 120일, 거래가 난 거래일이 10일보다 적은 1개, 거래가 없는 1개는 뺌)", lab.spa_lines(sp)[0])
+        self.assertIsNone(lab.spa(trades, dates[:9], RomanoWolf.NAMES))
+        self.assertIsNone(lab.spa([[], few], dates, ["none", "few"]))
+        self.assertIn("계산하지 않았습니다", lab.spa_lines(None)[0])
+
+    def test_on_the_demo_grid(self):
+        by = {"SYN001": lab.full_sessions(synth.make_history()), "SYN002": lab.full_sessions(second_symbol())}
+        res = lab.experiment(by, lab.default_grid(), COST, train=30, test=10, min_trades=10)
+        sp, rw = res["spa"], res["rw"]
+        self.assertEqual({r["rule"] for r in sp["rows"]}, {r["rule"] for r in rw["rows"]})   # 6번과 같은 규칙
+        self.assertFalse(sp["reject"])                                  # 무작위 걸음: 나은 규칙이 없어야 맞다
+        text = lab.report(res)
+        seven = next(i for i, x in enumerate(text) if x.startswith("7. 가장 좋은 규칙이 매매 안 함보다 나은가 (Hansen"))
+        self.assertLess(next(i for i, x in enumerate(text) if x.startswith("6.")), seven)
+        self.assertLess(seven, next(i for i, x in enumerate(text) if x.startswith("고른 규칙의 시험 기간 성적")))
+        self.assertNotIn("Hansen", lab.verdict(res))                    # 판정 문장은 그대로
+
+
 class Verdict(unittest.TestCase):
     @staticmethod
     def trades(nets):
