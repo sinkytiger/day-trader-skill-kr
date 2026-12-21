@@ -878,6 +878,109 @@ class ModelConfidenceSet(unittest.TestCase):
         self.assertNotIn("MCS", lab.verdict(res))
 
 
+class BlockLengths(unittest.TestCase):
+    """6~8번을 덩어리 평균 길이 2·4·8일로 다시 낸 요약 (block_check)."""
+    make = staticmethod(RomanoWolf.make)
+    NAMES = RomanoWolf.NAMES
+
+    def checked(self, seed=5, means=(0.6, 0.45, 0.35, 0, 0, 0, 0, 0)):
+        trades, dates = self.make(seed=seed, means=means)
+        names = self.NAMES[:len(means)]
+        rw, sp, mc = lab.block_check(trades, dates, names, lab.romano_wolf(trades, dates, names),
+                                     lab.spa(trades, dates, names), lab.mcs(trades, dates, names))
+        return trades, dates, names, rw, sp, mc
+
+    def test_lengths_and_the_main_result(self):
+        trades, dates, names, rw, sp, mc = self.checked()
+        for res, fn, brief in ((rw, lab.romano_wolf, lab.rw_brief), (sp, lab.spa, lab.spa_brief), (mc, lab.mcs, lab.mcs_brief)):
+            bb = res["by_block"]
+            self.assertEqual([r["block"] for r in bb], [2, 4, 8])
+            self.assertEqual([r["q"] for r in bb], [0.5, 0.25, 0.125])
+            main = dict(res)
+            del main["by_block"]
+            self.assertEqual(bb[1], brief(main, 4))                          # 4일은 본 계산을 그대로 옮긴다
+            self.assertEqual(bb[0], brief(fn(trades, dates, names, q=0.5), 2))   # 시드·횟수는 본 계산과 같다
+            self.assertEqual(bb[2], brief(fn(trades, dates, names, q=0.125), 8))
+
+    def test_eight_day_blocks_by_hand(self):
+        """8일 덩어리 (q = 1/8): 통과한 규칙은 따로 짠 단계 검정, t 는 따로 짠 커널 분산, MCS p 는 따로 짠 부록 절차와 같다."""
+        trades, dates, names, rw, sp, mc = self.checked(seed=6)
+        b8 = rw["by_block"][2]
+        self.assertEqual(set(b8["passed"]), RomanoWolf.fixed_level(trades, dates, names, q=0.125))
+        top = trades[names.index(b8["top"])]
+        xs = lab.session_series(top, dates)
+        self.assertEqual(b8["top_t"], round(statistics.mean(xs) / math.sqrt(RomanoWolf.kernel_var(xs, 0.125) / len(dates)), 3))
+        self.assertEqual(sp["by_block"][2]["top_t"], b8["top_t"])          # SPA 의 t 도 같은 길이의 커널 분산
+        want = ModelConfidenceSet.by_hand(trades, dates, names, q=0.125)
+        m8 = mc["by_block"][2]
+        self.assertEqual(m8["no_trade_p"], round(want["매매 안 함"], 4))
+        self.assertEqual(m8["size"], sum(1 for v in want.values() if round(v, 4) >= 0.10))
+
+    def test_lines_on_planted_and_null_rules(self):
+        rw, sp, mc = self.checked()[3:]
+        text = " ".join(lab.rw_lines(rw))
+        self.assertIn("덩어리 평균 길이를 2·4·8일로 바꿔 보면 (4일이 위 계산, 표준오차도 그 길이로 다시 냄): 첫 단계 문턱 t "
+                      "%s, 가장 큰 t %s, 통과한 규칙 %s개." % (
+                          " / ".join("%+.2f" % r["d1"] for r in rw["by_block"]),
+                          " / ".join("%+.2f" % r["top_t"] for r in rw["by_block"]),
+                          " / ".join(str(r["rejected"]) for r in rw["by_block"])), text)
+        self.assertIn("세 길이에서 통과한 규칙이 같습니다.", text)            # 심어 둔 세 규칙은 길이와 상관없이 남는다
+        self.assertIn("알고리즘 7.1", text)
+        self.assertIn("나은 규칙이 있다고 말할 수 있는지는 세 길이에서 같습니다.", " ".join(lab.spa_lines(sp)))
+        self.assertIn("매매 안 함은 세 길이 모두 묶음 밖입니다.", " ".join(lab.mcs_lines(mc)))
+        rw, sp, mc = self.checked(means=(0,) * 4)[3:]
+        self.assertIn("세 길이 모두 통과한 규칙이 없습니다.", " ".join(lab.rw_lines(rw)))
+        self.assertIn("각주 14", " ".join(lab.mcs_lines(mc)))
+
+    def test_lines_when_the_answer_moves(self):
+        rw = {"q": 0.25, "by_block": [
+            {"block": 2, "d1": 2.4, "top": "a", "top_t": 2.6, "rejected": 1, "passed": ["a"]},
+            {"block": 4, "d1": 2.5, "top": "a", "top_t": 2.55, "rejected": 1, "passed": ["a"]},
+            {"block": 8, "d1": 2.6, "top": "b", "top_t": 2.5, "rejected": 0, "passed": []}]}
+        line = lab.rw_block_line(rw)
+        self.assertIn("통과한 규칙 1 / 1 / 0개. t 가 가장 큰 규칙은 길이에 따라 다릅니다. 통과한 규칙이 길이에 따라 다르니, "
+                      "이 결과는 덩어리 길이에 기대고 있습니다.", line)
+        rw["by_block"][2] = {"block": 8}                                     # 계산하지 못한 길이는 - 로, 결론 문장은 빼고
+        line = lab.rw_block_line(rw)
+        self.assertIn("첫 단계 문턱 t +2.40 / +2.50 / -", line)
+        self.assertNotIn("길이에 따라", line)
+        self.assertNotIn("길이 모두", line)
+        sp = {"q": 0.25, "level": 0.05, "by_block": [
+            {"block": n, "above_zero": True, "p": p, "crit": 1.7, "top_t": 2.0, "reject": p <= 0.05}
+            for n, p in ((2, 0.03), (4, 0.04), (8, 0.08))]}
+        line = lab.spa_block_line(sp)
+        self.assertIn("p 0.030 / 0.040 / 0.080, 5% 문턱 t +1.70 / +1.70 / +1.70", line)
+        self.assertIn("나은 규칙이 있다고 말할 수 있는지가 길이에 따라 다르니", line)
+        mc = {"q": 0.25, "by_block": [{"block": n, "size": s, "no_trade_p": p, "no_trade_in": p >= 0.1}
+                                      for n, s, p in ((2, 3, 0.2), (4, 2, 0.05), (8, 2, 0.04))]}
+        self.assertIn("매매 안 함이 묶음 안인지가 길이에 따라 다르니", lab.mcs_block_line(mc))
+        for f in (lab.rw_block_line, lab.spa_block_line, lab.mcs_block_line):
+            self.assertIsNone(f({"q": 0.25}))                                # by_block 이 없는 예전 결과
+
+    def test_skips_missing_results(self):
+        trades, dates = self.make(seed=5)
+        rw = lab.romano_wolf(trades, dates, self.NAMES)
+        out = lab.block_check(trades, dates, self.NAMES, rw, None, None, lengths=(3, 6))
+        self.assertEqual(out[1:], (None, None))
+        self.assertEqual([r["block"] for r in rw["by_block"]], [3, 6])       # 본 계산 길이가 없으면 둘 다 다시 낸다
+        self.assertEqual(rw["by_block"][0], lab.rw_brief(lab.romano_wolf(trades, dates, self.NAMES, q=1 / 3.0), 3))
+        self.assertIn("덩어리 평균 길이를 3·6일로 바꿔 보면 (4일이 위 계산", lab.rw_block_line(rw))
+        self.assertIn("두 길이", lab.rw_block_line(rw))
+
+    def test_on_the_demo_grid(self):
+        by = {"SYN001": lab.full_sessions(synth.make_history()), "SYN002": lab.full_sessions(second_symbol())}
+        res = lab.experiment(by, lab.default_grid(), COST, train=30, test=10, min_trades=10)
+        for k in ("rw", "spa", "mcs"):
+            bb = res[k]["by_block"]
+            self.assertEqual([r["block"] for r in bb], [2, 4, 8])
+            self.assertEqual(bb[1]["tested"], res[k]["tested"])
+        self.assertEqual(res["rw"]["by_block"][1]["d1"], res["rw"]["d1"])
+        self.assertEqual(res["mcs"]["by_block"][1]["size"], res["mcs"]["size"])
+        text = "\n".join(lab.report(res))
+        self.assertEqual(text.count("덩어리 평균 길이를 2·4·8일로 바꿔 보면"), 3)
+        self.assertNotIn("덩어리", lab.verdict(res))                       # 판정 문장은 그대로
+
+
 class SharpeHaircut(unittest.TestCase):
     """여러 번 시험한 만큼 깎은 샤프 (Harvey, Liu 2015)."""
 

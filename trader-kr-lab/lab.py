@@ -67,6 +67,8 @@
      6번과 같은 규칙, 같은 t, 같은 덩어리 다시 뽑기로 SPA_c 의 p 를 낸다 (spa 참고). 참고 지표.
   8. 가장 좋은 것과 구별되지 않는 묶음 (MCS): Hansen, Lunde, Nason, "The Model Confidence Set", Econometrica 79(2),
      2011. 6번의 규칙과 매매 안 함을 후보로 90% 묶음을 낸다 (mcs 참고). 참고 지표.
+     6~8번 끝에는 덩어리 평균 길이를 2일과 8일로 바꿔 (표준오차도 그 길이로) 다시 낸 요약을 한 줄씩 붙인다
+     (block_check 참고). 길이를 자료로 고르지는 않고 나란히 보여 주기만 한다. 참고 지표.
   9. 여러 번 시험한 만큼 깎은 샤프 (Haircut): Harvey, Liu, "Backtesting", Journal of Portfolio Management 42(1),
      2015. 5번의 샤프를 본페로니, 홀름, BHY 로 깎는다 (한쪽 검정, haircut 참고). 참고 지표.
   10. 미래 검증 (forward): 규칙 하나와 종목·비용을 잠그고, 잠근 날 뒤의 거래일에만 같은 체결 계산을
@@ -675,6 +677,9 @@ def rw_lines(rw):
              "성적의 성질이 시간이 지나도 같고 멀리 떨어진 거래일끼리는 거의 독립이라고 칩니다. 논문의 결과는 거래일이 늘면서 "
              "덩어리도 길어질 때의 것인데, 여기서는 덩어리 평균 길이를 %g일로 고정했습니다. 판정 문장은 바꾸지 않습니다."
              % round(1 / rw["q"], 2))
+    line = rw_block_line(rw)
+    if line:
+        L.append(line)
     return L
 
 
@@ -777,6 +782,9 @@ def spa_lines(sp):
              "거래일별 성적의 성질이 시간이 지나도 같고 멀리 떨어진 거래일끼리는 거의 독립이라고 칩니다. p 는 근사입니다. "
              "논문의 결과는 거래일이 늘면서 덩어리도 길어질 때의 것인데, 여기서는 덩어리 평균 길이를 논문 실증처럼 %g일로 "
              "고정했습니다. 판정 문장은 바꾸지 않습니다." % round(1 / sp["q"], 2))
+    line = spa_block_line(sp)
+    if line:
+        L.append(line)
     return L
 
 MCS_LEVEL = 0.10         # 묶음이 가장 좋은 것을 담을 확률 90%. Hansen·Lunde·Nason 2011 모의실험이 본 수준
@@ -876,7 +884,128 @@ def mcs_lines(mc):
              "MCS p 는 그것이 가장 좋을 확률이 아닙니다 (논문 2.3절). 거래일별 성적의 성질이 시간이 지나도 같고 멀리 떨어진 "
              "거래일끼리는 거의 독립이라고 칩니다 (논문 가정 2). 거래일이 많을 때 성립하는 성질인데, 덩어리 평균 길이를 %g일로 "
              "고정했으니 근사입니다. 판정 문장은 바꾸지 않습니다." % round(1 / mc["q"], 2))
+    line = mcs_block_line(mc)
+    if line:
+        L.append(line)
     return L
+
+
+BLOCK_LENGTHS = (2, 4, 8)   # 덩어리 평균 길이 (거래일). 4 가 본 계산 (BLOCK_Q), 2 와 8 은 반과 두 배로 바꿔 본 것
+COUNT_WORD = {2: "두", 3: "세", 4: "네", 5: "다섯"}
+
+
+def rw_brief(rw, n):
+    if not rw:
+        return {"block": n}
+    top = rw["rows"][0]
+    return {"block": n, "q": rw["q"], "tested": rw["tested"], "d1": rw["d1"], "top": top["rule"], "top_t": top["t"],
+            "top_p_adj": top["p_adj"], "rejected": rw["rejected"], "passed": [r["rule"] for r in rw["rows"] if r["reject"]]}
+
+
+def spa_brief(sp, n):
+    if not sp:
+        return {"block": n}
+    return {"block": n, "q": sp["q"], "tested": sp["tested"], "stat": sp["stat"], "above_zero": sp["above_zero"],
+            "p": sp["p"]["consistent"], "crit": sp["crit"]["consistent"], "reject": sp["reject"],
+            "top": sp["rows"][0]["rule"], "top_t": sp["rows"][0]["t"]}
+
+
+def mcs_brief(mc, n):
+    if not mc:
+        return {"block": n}
+    return {"block": n, "q": mc["q"], "tested": mc["tested"], "size": mc["size"], "rules_in": mc["rules_in"],
+            "no_trade_in": mc["no_trade_in"], "no_trade_p": mc["no_trade_p"]}
+
+
+def block_check(trades, dates, names, rw, sp, mc, lengths=BLOCK_LENGTHS):
+    """6~8번을 덩어리 평균 길이만 바꿔 (q = 1/길이) 다시 낸 요약을 각 결과의 by_block 에 붙인다 (길이 순서대로).
+    본 계산과 같은 길이는 다시 내지 않고 본 결과를 옮긴다. 다른 길이는 표준오차 (6, 7번은 커널 분산, 8번은 다시 뽑은 평균의 흩어짐) 도 그 q 로 다시 내고,
+    시드·다시 뽑는 횟수·수준·최소 거래일은 본 계산과 같다. 덩어리 길이는 논문들도 정답을 주지 않는다:
+    Romano, Wolf 2005 7절 (1257-1259쪽) 은 거래일이 늘면 길이도 늘되 거래일보다 느리게 늘어야 한다는 조건이 실제로
+    고르는 데 별 도움이 안 된다며 자료로 길이를 고르는 방법 (알고리즘 7.1) 을 냈고, Hansen, Lunde, Nason 2011 각주 14 (484쪽) 는 길이 12 로 낸
+    MCS p 를 6, 9 로도 내 비슷한지 봤다. 실험실은 길이를 고르지 않고 나란히 보여 주기만 한다. 판정 문장은 바꾸지 않는다."""
+    for res, fn, brief in ((rw, romano_wolf, rw_brief), (sp, spa, spa_brief), (mc, mcs, mcs_brief)):
+        if not res:
+            continue
+        rows = []
+        for n in lengths:
+            q = 1.0 / n
+            if abs(q - res["q"]) < 1e-12:
+                rows.append(brief(res, n))
+            else:
+                rows.append(brief(fn(trades, dates, names, seed=res["seed"], boot=res["boot"], level=res["level"],
+                                     min_days=res["min_days"], q=q), n))
+        res["by_block"] = rows
+    return rw, sp, mc
+
+
+def block_nums(bb, key, fmt):
+    return " / ".join("-" if r.get(key) is None else fmt % r[key] for r in bb)
+
+
+def block_head(bb, main_q):
+    lens = "·".join("%d" % r["block"] for r in bb)
+    return "   덩어리 평균 길이를 %s일로 바꿔 보면 (%g일이 위 계산, 표준오차도 그 길이로 다시 냄)" % (lens, round(1 / main_q, 2))
+
+
+def all_computed(bb, key):
+    return all(r.get(key) is not None for r in bb)
+
+
+def rw_block_line(rw):
+    bb = rw.get("by_block")
+    if not bb:
+        return None
+    n = COUNT_WORD.get(len(bb), "%d개" % len(bb))
+    line = block_head(bb, rw["q"]) + ": 첫 단계 문턱 t %s, 가장 큰 t %s, 통과한 규칙 %s개." % (
+        block_nums(bb, "d1", "%+.2f"), block_nums(bb, "top_t", "%+.2f"), block_nums(bb, "rejected", "%d"))
+    if all_computed(bb, "rejected"):
+        if len({r["top"] for r in bb}) > 1:
+            line += " t 가 가장 큰 규칙은 길이에 따라 다릅니다."
+        sets = {tuple(sorted(r["passed"])) for r in bb}
+        if len(sets) > 1:
+            line += " 통과한 규칙이 길이에 따라 다르니, 이 결과는 덩어리 길이에 기대고 있습니다."
+        elif not bb[0]["passed"]:
+            line += " %s 길이 모두 통과한 규칙이 없습니다." % n
+        else:
+            line += " %s 길이에서 통과한 규칙이 같습니다." % n
+    return line + (" Romano·Wolf 2005 7절은 길이를 자료로 고르는 방법 (알고리즘 7.1) 을 냈지만, 실험실은 길이를 고르지 않고 "
+                   "나란히 보여 주기만 합니다.")
+
+
+def spa_block_line(sp):
+    bb = sp.get("by_block")
+    if not bb:
+        return None
+    n = COUNT_WORD.get(len(bb), "%d개" % len(bb))
+    head = block_head(bb, sp["q"])
+    if all_computed(bb, "above_zero") and not any(r["above_zero"] for r in bb):
+        return head + (": 표준오차가 바뀌어도 평균의 부호는 그대로라, %s 길이 모두 통계량이 0 이고 p 는 1 입니다 (t 는 "
+                       "Romano-Wolf 검정과 같습니다)." % n)
+    line = head + ": p %s, %d%% 문턱 t %s, 가장 큰 t %s." % (
+        block_nums(bb, "p", "%.3f"), round(100 * sp["level"]), block_nums(bb, "crit", "%+.2f"), block_nums(bb, "top_t", "%+.2f"))
+    if all_computed(bb, "reject"):
+        if len({r["reject"] for r in bb}) > 1:
+            line += " 나은 규칙이 있다고 말할 수 있는지가 길이에 따라 다르니, 이 결과는 덩어리 길이에 기대고 있습니다."
+        else:
+            line += " 나은 규칙이 있다고 말할 수 %s지는 %s 길이에서 같습니다." % ("있는" if bb[0]["reject"] else "없는", n)
+    return line
+
+
+def mcs_block_line(mc):
+    bb = mc.get("by_block")
+    if not bb:
+        return None
+    n = COUNT_WORD.get(len(bb), "%d개" % len(bb))
+    line = block_head(bb, mc["q"]) + ": 묶음에 남은 것 %s개, 매매 안 함의 MCS p %s." % (
+        block_nums(bb, "size", "%d"), block_nums(bb, "no_trade_p", "%.3f"))
+    if all_computed(bb, "no_trade_in"):
+        ins = {r["no_trade_in"] for r in bb}
+        if len(ins) > 1:
+            line += " 매매 안 함이 묶음 안인지가 길이에 따라 다르니, 이 결과는 덩어리 길이에 기대고 있습니다."
+        else:
+            line += " 매매 안 함은 %s 길이 모두 묶음 %s입니다." % (n, "안" if bb[0]["no_trade_in"] else "밖")
+    return line + " 논문 실증도 길이 12 로 낸 MCS p 를 6, 9 로 다시 내 비슷한지 봤습니다 (각주 14)."
 
 
 def _beta_cf(a, b, x):
@@ -1082,6 +1211,9 @@ def experiment(sessions_by_symbol, grid, cost, train=120, test=20, min_trades=30
     gross_profit = sum(x["R"] for x in all_t if x["R"] > 0)
     filt_on = [x["R_net"] for vi, v in enumerate(grid) if v["cost_filter"] for x in trades[vi]]
     filt_off = [x["R_net"] for vi, v in enumerate(grid) if not v["cost_filter"] for x in trades[vi]]
+    names = [name(v) for v in grid]
+    rw, sp, mc = block_check(trades, dates, names, romano_wolf(trades, dates, names, seed), spa(trades, dates, names, seed),
+                             mcs(trades, dates, names, seed))
     costs = {"avg_R": round(mean([x["R"] for x in all_t]), 3) if all_t else None,
              "avg_R_net": round(mean([x["R_net"] for x in all_t]), 3) if all_t else None,
              "cost_share_of_gross": round(sum(x["R"] - x["R_net"] for x in all_t) / gross_profit, 3)
@@ -1096,9 +1228,7 @@ def experiment(sessions_by_symbol, grid, cost, train=120, test=20, min_trades=30
                     "chosen_train_avg_R_net": round(mean(chosen), 3) if chosen else None},
             "costs": costs, "pbo": pbo_cscv(trades, dates, min_trades),
             "dsr": deflated_sharpe(trades, dates, [name(v) for v in grid]),
-            "rw": romano_wolf(trades, dates, [name(v) for v in grid], seed),
-            "spa": spa(trades, dates, [name(v) for v in grid], seed),
-            "mcs": mcs(trades, dates, [name(v) for v in grid], seed),
+            "rw": rw, "spa": sp, "mcs": mc,
             "haircut": haircut(trades, dates, [name(v) for v in grid]),
             "settings": {"train": train, "test": test, "min_trades": min_trades, "cost": cost}}
 

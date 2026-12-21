@@ -103,8 +103,11 @@ EN: Strategy lab: 48 opening-range rules on 2 stocks and 62 sessions. Each round
     of rules is allowed for. Hansen's test for superior predictive ability (sessions redrawn in
     blocks 1,000 times): no rule can be shown to beat not trading. Model confidence set (90%, the
     rules plus not trading): the set holds not trading and 37 rules; the other 11 rules can be shown
-    to be worse than the best. Sharpe ratio haircut for the 48 rules tried (Harvey and Liu): no rule
-    has a Sharpe ratio above zero, so there is nothing to cut.
+    to be worse than the best. Rerun with average blocks of 2, 4 and 8 sessions (4 above; standard
+    errors recomputed for each length): no rule passes the Romano-Wolf test at any length, no rule
+    can be shown to beat not trading at any length, and not trading stays in the set (38, 38 and 38
+    candidates in it). Sharpe ratio haircut for the 48 rules tried (Harvey and Liu): no rule has a
+    Sharpe ratio above zero, so there is nothing to cut.
 
 EN: Forward test: round 1 of the lab picked ORB15 mid-stop 1R cost-filter from data up to
     2026-09-08. The demo locks that rule the same evening and applies it only to later sessions

@@ -425,6 +425,24 @@ class FromDemo(unittest.TestCase):
         self.assertEqual(len(re.findall("<circle[^>]*fill='%s'" % htmlreport.INK, svg)), 1)            # 검은 점은 매매 안 함
         self.assertIn("MCS p 가 0.10 이상이면 묶음 안입니다", ko)
         self.assertEqual(htmlreport.mcs_block({}), "")                # mcs 가 없는 예전 lab.json
+        # 덩어리 길이를 바꿔 본 작은 표: 6~8번에 하나씩, 숫자는 lab.json 의 by_block 그대로
+        self.assertEqual(ko.count("덩어리 길이를 바꿔 보면 (표준오차도 그 길이로 다시 냄, 시드는 같음)"), 3)
+        self.assertEqual(en.count("With other block lengths (standard errors recomputed for each length, same seed)"), 3)
+        self.assertEqual(ko.count("<th>4일 (위 계산)</th>"), 3)
+        self.assertEqual(en.count("<th>4 sessions (above)</th>"), 3)
+        cells = "".join("<td>%+.2f</td>" % r["d1"] for r in rw["by_block"])
+        self.assertIn("<td>첫 단계 문턱 t</td>" + cells, ko)
+        self.assertIn("<td>통과한 규칙</td>" + "".join("<td>%d</td>" % r["rejected"] for r in rw["by_block"]), ko)
+        self.assertIn("<td>p 값</td>" + "".join("<td>%.3f</td>" % r["p"] for r in sp["by_block"]), ko)
+        self.assertNotIn("<td>5% 문턱 t</td>", ko)                     # 데모는 통계량이 0 이라 문턱 줄이 없다
+        self.assertIn("<td>묶음에 남은 것</td>" + "".join("<td>%d</td>" % r["size"] for r in mc["by_block"]), ko)
+        self.assertIn("<td>Not trading</td>" + "<td>in the set</td>" * 3, en)
+        self.assertIn("덩어리 평균 길이를 2·4·8일로 바꿔 보면", lab["rw_text"])
+        old = dict(rw)
+        del old["by_block"]
+        self.assertNotIn("덩어리 길이를 바꿔 보면", htmlreport.rw_block({"rw": old}))     # by_block 이 없는 예전 lab.json
+        self.assertIn("<td>5% 문턱 t</td>", htmlreport.spa_block({"spa": dict(
+            sp, by_block=[dict(r, above_zero=True, crit=1.7) for r in sp["by_block"]])}))
         hc = lab["haircut"]                                          # 깎은 샤프: 글은 lab.json 그대로
         self.assertEqual(hc["positive"], 0)                                                 # 데모는 샤프가 다 0 이하
         self.assertIn("여러 번 시험한 만큼 깎은 샤프 (Harvey·Liu): 샤프가 0 보다 큰 규칙이 없어 깎을 것 없음", ko)

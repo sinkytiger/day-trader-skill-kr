@@ -184,6 +184,35 @@ def en_wrap(text, width=100):
                          break_on_hyphens=False, break_long_words=False) or ["EN:"]
 
 
+def block_lengths_en(rw, sp, mc):
+    """실험실 6~8번을 덩어리 평균 길이만 바꿔 다시 낸 요약 (lab.json 의 by_block) 한 문장. 세 검정 모두 모든 길이를
+    계산했을 때만 쓴다."""
+    bb = [rw.get("by_block") or [], sp.get("by_block") or [], mc.get("by_block") or []]
+    keys = ("passed", "reject", "no_trade_in")
+    if not all(bb) or any(r.get(k) is None for k, rows in zip(keys, bb) for r in rows):
+        return ""
+    ns = ["%d" % r["block"] for r in bb[0]]
+    lens = ", ".join(ns[:-1]) + " and " + ns[-1]
+    passed = {tuple(sorted(r["passed"])) for r in bb[0]}
+    if len(passed) > 1:
+        a = "the rules that pass the Romano-Wolf test change"
+    elif not bb[0][0]["passed"]:
+        a = "no rule passes the Romano-Wolf test at any length"
+    else:
+        a = "the same rules pass the Romano-Wolf test"
+    rej = {r["reject"] for r in bb[1]}
+    b = ("whether some rule can be shown to beat not trading changes" if len(rej) > 1 else
+         "some rule can be shown to beat not trading at every length" if rej == {True} else
+         "no rule can be shown to beat not trading at any length")
+    ins = {r["no_trade_in"] for r in bb[2]}
+    sizes = ["%d" % r["size"] for r in bb[2]]
+    c = ("whether not trading is in the set changes" if len(ins) > 1 else
+         "not trading stays %s the set (%s candidates in it)" % ("in" if ins == {True} else "out of",
+                                                                  ", ".join(sizes[:-1]) + " and " + sizes[-1]))
+    return (" Rerun with average blocks of %s sessions (%g above; standard errors recomputed for each length): %s, %s, "
+            "and %s." % (lens, round(1 / rw["q"], 2), a, b, c))
+
+
 def en_summary(folder, key):
     """한 단계의 영어 요약 (문장 하나). key 는 scanner, entry, exit, timemachine, budget, risk, journal, lab, forward,
     today."""
@@ -307,6 +336,7 @@ def en_summary(folder, key):
                     mc["rules_in"], mc["tested"] - mc["rules_in"])) if mc["no_trade_in"] else (
                 "the set holds %d rules; not trading and %d rules are out of it, so they can be shown to be worse than "
                 "the best" % (mc["rules_in"], mc["tested"] - mc["rules_in"]))))
+        text += block_lengths_en(rw, sp, mc)
         hc = L.get("haircut") or {}
         if hc.get("rows"):
             b = hc["best"]

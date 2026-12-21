@@ -1443,6 +1443,29 @@ def rw_svg(rw, variants=None):
     return "".join(s)
 
 
+def block_table(res, rows):
+    """덩어리 평균 길이를 바꿔 다시 낸 요약 (lab.json 의 by_block) 을 작은 표로. rows = [(줄 이름, 키, 글 모양 함수)]."""
+    bb = res.get("by_block") or []
+    if not bb:
+        return ""
+    main = round(1 / res["q"]) if res.get("q") else None
+    head = [tr("덩어리 평균 길이", "Average block length")] + [
+        (tr("%d일 (위 계산)", "%d sessions (above)") if r["block"] == main else tr("%d일", "%d sessions")) % r["block"]
+        for r in bb]
+    body = [[label] + ["-" if r.get(key) is None else f(r[key]) for r in bb] for label, key, f in rows]
+    return "<div class='cap'>%s</div>%s" % (esc(tr(
+        "덩어리 길이를 바꿔 보면 (표준오차도 그 길이로 다시 냄, 시드는 같음)",
+        "With other block lengths (standard errors recomputed for each length, same seed)")), table(head, body, "num"))
+
+
+def signed2(v):
+    return "%+.2f" % v
+
+
+def p3(v):
+    return "%.3f" % v
+
+
 def rw_block(lab, variants=None):
     """여러 규칙 동시 검정 (lab.json 의 rw). 풀이 글은 lab.py 가 쓴 rw_text 를 그대로 옮긴다."""
     rw = lab.get("rw") or {}
@@ -1484,6 +1507,9 @@ def rw_block(lab, variants=None):
     if rw.get("skipped_no_trades"):
         note += tr(" 거래가 없는 규칙 %d개는 뺐습니다.", " %d rules with no trades are left out.") % rw["skipped_no_trades"]
     out.append("<p class='note'>%s</p>" % esc(note))
+    out.append(block_table(rw, [(tr("첫 단계 문턱 t", "First-step cut-off t"), "d1", signed2),
+                                (tr("가장 큰 t", "Largest t"), "top_t", signed2),
+                                (tr("통과한 규칙", "Rules that pass"), "rejected", str)]))
     if lab.get("rw_text"):
         out.append(quote(as_printed(("실험실이 쓴 동시 검정 풀이", "The lab's note on testing the rules together")),
                          lab["rw_text"]))
@@ -1605,6 +1631,11 @@ def spa_block(lab, variants=None):
     if sp.get("skipped_no_trades"):
         note += tr(" 거래가 없는 규칙 %d개는 뺐습니다.", " %d rules with no trades are left out.") % sp["skipped_no_trades"]
     out.append("<p class='note'>%s</p>" % esc(note))
+    spec = [(tr("p 값", "p value"), "p", p3)]
+    if any(r.get("above_zero") for r in sp.get("by_block") or []):
+        spec.append((tr("%s 문턱 t", "%s cut-off t") % pct(sp.get("level") or 0), "crit", signed2))
+    spec.append((tr("가장 큰 t", "Largest t"), "top_t", signed2))
+    out.append(block_table(sp, spec))
     if lab.get("spa_text"):
         out.append(quote(as_printed(("실험실이 쓴 SPA 풀이", "The lab's note on the SPA test")), lab["spa_text"]))
     out.append(details(tr("규칙 %d개의 t 값을 표로 보기", "See the %d rules' t values as a table") % len(rows), table(
@@ -1727,6 +1758,10 @@ def mcs_block(lab, variants=None):
     if mc.get("skipped_no_trades"):
         note += tr(" 거래가 없는 규칙 %d개는 뺐습니다.", " %d rules with no trades are left out.") % mc["skipped_no_trades"]
     out.append("<p class='note'>%s</p>" % esc(note))
+    out.append(block_table(mc, [(tr("묶음에 남은 것", "Candidates in the set"), "size", str),
+                                (tr("매매 안 함의 MCS p", "MCS p of not trading"), "no_trade_p", p3),
+                                (tr("매매 안 함", "Not trading"), "no_trade_in",
+                                 lambda v: tr("묶음 안", "in the set") if v else tr("묶음 밖", "out"))]))
     if lab.get("mcs_text"):
         out.append(quote(as_printed(("실험실이 쓴 MCS 풀이", "The lab's note on the model confidence set")), lab["mcs_text"]))
     out.append(details(tr("후보 %d개의 MCS p 를 표로 보기", "See the %d candidates' MCS p values as a table") % len(rows), table(
