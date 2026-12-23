@@ -5,6 +5,7 @@
     python lab.py run --symbols 005930,000660,035420              # 250 거래일, 학습 120일 -> 시험 20일
     python lab.py run --top 10 --sessions 250 --write             # KRX 거래대금 상위 10 보통주
     python lab.py run --symbols 005930 --train 60 --test 20 --slip-ticks 2 --json
+    python lab.py run --symbols 005930,000660 --planted --write   # 우위를 심어 잡아내는지도 시험 (1~2분 더 걸림)
     python lab.py forward lock --rule "ORB30 저가손절 2R 거래량1.5x" --symbols 005930,000660 --name orb30
     python lab.py forward update --name orb30                    # 잠근 날 뒤 거래일에만 적용 (매주)
 
@@ -71,7 +72,12 @@
      (block_check 참고). 길이를 자료로 고르지는 않고 나란히 보여 주기만 한다. 참고 지표.
   9. 여러 번 시험한 만큼 깎은 샤프 (Haircut): Harvey, Liu, "Backtesting", Journal of Portfolio Management 42(1),
      2015. 5번의 샤프를 본페로니, 홀름, BHY 로 깎는다 (한쪽 검정, haircut 참고). 참고 지표.
-  10. 미래 검증 (forward): 규칙 하나와 종목·비용을 잠그고, 잠근 날 뒤의 거래일에만 같은 체결 계산을
+  10. 심은 우위 잡아내기 (--planted 를 줄 때만): 통과한 규칙이 없을 때, 이 거래일 수로 어느 크기의 우위까지 알아볼 수
+     있는지 가늠한다. 규칙마다 거래당 평균을 0 으로 맞춘 뒤 거래일을 하루씩 다시 뽑아 T 일짜리 자료를 만들고, 시가 범위·손절·목표가
+     같은 규칙 한 묶음에만 거래당 +e R 을 더해 6번 검정과 2번 워크포워드를 다시 돌린다. 이것을 여러 번 되풀이해 동시
+     검정이 심은 규칙을 통과시킨 비율과 워크포워드 성적이 0 보다 크다고 나온 비율, 아무것도 심지 않았을 때 (e = 0) 잘못
+     통과한 비율을 센다 (planted_edge 참고). 참고 지표.
+  11. 미래 검증 (forward): 규칙 하나와 종목·비용을 잠그고, 잠근 날 뒤의 거래일에만 같은 체결 계산을
      적용한다. 판정은 처음 --judge-trades 건(기본 200)으로 한 번만: 그 비용 뺀 평균 R 의 95% 구간
      아래쪽이 0보다 크면 넘음. 잠근 파일이나 체결 계산(run_rule)이 바뀌면 update 를 멈춘다.
 
@@ -90,6 +96,7 @@ import os
 import random
 import re
 import statistics
+import struct
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
@@ -1155,7 +1162,293 @@ def haircut_lines(hc):
 
 # ---------------------------------------------------------------- 실험
 
-def experiment(sessions_by_symbol, grid, cost, train=120, test=20, min_trades=30, seed=19):
+# ---------------------------------------------------------------- 심은 우위 잡아내기 (--planted)
+
+PLANT_EDGES = (0.0, 0.1, 0.2, 0.3, 0.5)     # 심는 우위: 거래당 비용 뺀 R 에 더하는 값. 0 은 아무것도 심지 않은 것
+PLANT_REPS = 240                            # 길이마다 만드는 자료 수 (규칙 묶음 12개나 20개를 돌아가며 심는다)
+PLANT_BOOT = 200                            # 자료마다 거래일을 다시 뽑는 횟수 (6번은 1,000번)
+PLANT_SHARE = 0.8                           # 풀이 글의 "열 번에 여덟 번 이상"
+PLANT_SHOW = 0.2                            # 풀이 글에서 예로 드는 우위
+
+
+def omega2_fast(xs, q):
+    """spa_omega2 와 같은 값을 거래일 수에 비례하는 시간에 낸다. 커널 합은 순환 자기공분산 c_i = γ_i + γ_{n-i} 로
+    γ0 + 2 Σ (1 - i/n) ρ^i c_i (ρ = 1 - q) 와 같고, A_j = Σ ρ^i z_{j-i}, B_j = Σ i ρ^i z_{j-i} 는 점화식으로 돈다."""
+    n = len(xs)
+    m = sum(xs) / float(n)
+    z = [x - m for x in xs]
+    r = 1.0 - q
+    rn = r ** n
+    a = b = 0.0
+    w = 1.0
+    for i in range(1, n):                   # j = 0 의 A, B
+        w *= r
+        a += w * z[-i]
+        b += i * w * z[-i]
+    tot = z[0] * (a - b / n)
+    prev = z[0]
+    for v in z[1:]:
+        a = r * (a + prev) - rn * v
+        b = r * b - (n - 1) * rn * v + a
+        tot += v * (a - b / n)
+        prev = v
+    return (sum(v * v for v in z) + 2 * tot) / n
+
+
+def plant_lengths(n):
+    """시험할 자료 길이: 지금 길이와, 그보다 1.5배 이상 긴 250·500·750일 중 가장 짧은 것."""
+    return [n] + [x for x in (250, 500, 750) if x >= 1.5 * n][:1]
+
+
+def wilson(k, n, z=1.96):
+    """비율 k / n 의 95% 구간 (윌슨)."""
+    f = k / float(n)
+    c, h = f + z * z / (2 * n), z * math.sqrt(f * (1 - f) / n + z * z / (4.0 * n * n))
+    d = 1 + z * z / n
+    return max(0.0, (c - h) / d), min(1.0, (c + h) / d)
+
+
+def plant_group(v):
+    """우위를 함께 심는 규칙 묶음: 시가 범위, 손절, 목표가 같은 것 (거래량 조건과 비용 필터만 다르다)."""
+    return v["or_minutes"], v["stop"], v.get("pct"), v["target_r"]
+
+
+def step_down(ts, stars, k):
+    """단계별 검정 (6번과 같은 결과). ts: 규칙마다 t, stars: 규칙마다 다시 뽑은 t 목록, k: 최댓값이 t 이상이어도 되는 횟수.
+    통과한 규칙 번호 집합."""
+    left, out = set(range(len(ts))), set()
+    while left:
+        top = list(map(max, *[stars[j] for j in left])) if len(left) > 1 else stars[next(iter(left))]
+        cut = sorted(top)[len(top) - k - 1]          # t 가 이 값보다 크면 최댓값이 t 이상인 회가 k 번 이하
+        hit = {j for j in left if ts[j] > cut}
+        if not hit:
+            break
+        out |= hit
+        left -= hit
+    return out
+
+
+def block_spans(n, size, q, rng):
+    """stationary_indices 와 같은 정상 부트스트랩을 덩어리로 뽑는다: (시작들, 끝들). 덩어리 길이 (끝 - 시작) 는 평균 1/q 인
+    기하분포이고 합이 size 다. 끝은 n 을 넘을 수 있다 (마지막 다음은 처음). q = 1 이면 하루씩 독립으로 뽑는 것과 같다."""
+    rnd = rng.random
+    if q >= 1:
+        a = [int(rnd() * n) for _ in range(size)]
+        return a, [x + 1 for x in a]
+    starts, ends, left, log, lg = [], [], size, math.log, 1 / math.log(1 - q)
+    while left > 0:
+        ln = 1 + int(log(1.0 - rnd()) * lg)
+        if ln > left:
+            ln = left
+        a = int(rnd() * n)
+        starts.append(a)
+        ends.append(a + ln)
+        left -= ln
+    return starts, ends
+
+
+PACK = 1 << 24                              # R 을 정수로 바꾸는 눈금 (약 6e-8 R)
+PACK_OFF = 1 << 40                          # 음수가 없도록 더하는 값 (R 65,536)
+
+
+def pack(cols):
+    """열 (규칙) 마다 거래일별 값인 cols 를 거래일마다 큰 정수 하나로 묶는다. 열 하나가 64비트 한 칸이라, 큰 정수를 한 번 더하면
+    모든 열이 함께 더해진다. 정수 덧셈이라 파이썬 판이나 더하는 순서에 따라 값이 달라지지 않는다."""
+    out = []
+    for vals in zip(*cols):
+        b = struct.pack("<%dQ" % len(vals), *[int(round(v * PACK)) + PACK_OFF for v in vals])
+        out.append(int.from_bytes(b, "little"))
+    return out
+
+
+def unpack_means(total, cols, size):
+    """size 일을 더한 큰 정수를 열마다의 평균으로 푼다."""
+    off, d = size * PACK_OFF, float(PACK) * size
+    return [(v - off) / d for v in struct.unpack("<%dQ" % cols, total.to_bytes(8 * cols, "little"))]
+
+
+def planted_edge(trades, dates, grid, train, test, min_trades, reps=PLANT_REPS, boot=PLANT_BOOT, edges=PLANT_EDGES,
+                 lengths=None, q=BLOCK_Q, data_q=1.0, level=RW_LEVEL, min_days=RW_MIN_DAYS, seed=19, progress=None):
+    """우위를 심으면 잡아내나. 규칙마다 거래당 비용 뺀 평균 R 을 0 으로 맞춰 우위가 없는 자료를 만들고 (거래 빈도와 성적의
+    모양은 남고, 같은 날 규칙끼리 닮은 정도도 거의 남는다), 거래일을 하루씩 독립으로 다시 뽑아 길이 T 의 자료를 reps 번 만든다 (data_q 를 1 보다
+    작게 주면 평균 1/data_q 일 덩어리로 뽑는다).
+    자료마다 시가 범위·손절·목표가 같은 규칙 한 묶음 (거래량 조건과 비용 필터만 다른 것들) 의 모든 거래에 +e R 을 더한다.
+    묶음은 차례로 돌아간다. 같은 자료에 e 만 바꿔 다시 시험하므로 e 끼리의 비교에는 뽑기 운이 덜 섞인다.
+      동시 검정: 6번의 단계별 검정 (다시 뽑기 boot 번). e > 0 이면 심은 규칙이 하나라도 통과했는지, e = 0 이면 아무 규칙이나
+                 통과했는지 (잘못된 통과) 를 센다. single 은 e = 0 에서 문턱을 규칙 하나용 (정규 근사) 으로 두었을 때다.
+      워크포워드: 2번과 같은 창과 기준으로 고른 규칙의 시험 기간 평균 R 의 95% 구간 아래쪽이 0 보다 큰지 (고른 규칙이 심은
+                 묶음인지는 따지지 않는다). 구간은 여기서만 정규 근사 (평균 - 1.96 표준오차) 로 낸다.
+    우위가 늘 같다고 친 것이라 실제 우위 (약해지거나 때에 따라 다른 것) 는 이보다 덜 잡힐 수 있다."""
+    n = len(dates)
+    if n < DSR_MIN_SESSIONS:
+        return None
+    at = {d: i for i, d in enumerate(dates)}
+    X, C, Q, fam = {}, {}, {}, {}            # 규칙 -> 거래일마다 R 합, 거래 수, R 제곱합 / 묶음 -> 규칙들
+    for k, rs in enumerate(trades):
+        rs = [x for x in rs if x["date"] in at]
+        if not rs:
+            continue
+        m = sum(x["R_net"] for x in rs) / float(len(rs))
+        X[k], C[k], Q[k] = [0.0] * n, [0.0] * n, [0.0] * n
+        for x in rs:
+            i, r = at[x["date"]], x["R_net"] - m
+            X[k][i] += r
+            C[k][i] += 1.0
+            Q[k][i] += r * r
+        fam.setdefault(plant_group(grid[k]), []).append(k)
+    if not X:
+        return None
+    use, fams = sorted(X), list(fam.values())
+    on = {k: [1 if c else 0 for c in C[k]] for k in use}
+    K = len(use)
+    days = pack([X[k] for k in use] + [C[k] for k in use])
+    cut = int(math.floor(level * (boot + 1) - 1 + 1e-9))
+    if cut < 0:
+        raise LabError("다시 뽑기 %d번으로는 %g%% 수준을 낼 수 없습니다" % (boot, 100 * level))
+    z1 = statistics.NormalDist().inv_cdf(1 - level)
+    out = []
+    for T in lengths or plant_lengths(n):
+        if progress:
+            progress("  심은 우위 시험: %d 거래일 자료 %d개..." % (T, reps))
+        rng = random.Random(seed * 1000003 + T)
+        rw, other, wf = [0] * len(edges), [0] * len(edges), [0] * len(edges)
+        single = tested = 0
+        starts = list(range(train, T, test))
+        for rep in range(reps):
+            D = [i % n for a, b in zip(*block_spans(n, T, data_q, rng)) for i in range(a, b)]
+            fam_now = fams[rep % len(fams)]
+            Y = {k: list(map(X[k].__getitem__, D)) for k in use}
+            # 동시 검정
+            S = [0] + list(itertools.accumulate(map(days.__getitem__, D + D)))      # 끝 다음은 처음 (정상 부트스트랩)
+            draws = []
+            for _ in range(boot):
+                a, b = block_spans(T, T, q, rng)
+                draws.append(unpack_means(sum(map(S.__getitem__, b)) - sum(map(S.__getitem__, a)), 2 * K, T))
+            cols = list(zip(*draws))                     # 열마다 다시 뽑은 평균 boot 개 (앞 K 개는 R 합, 뒤 K 개는 거래 수)
+            ts, stars, base = {}, {}, {}
+            for c, k in enumerate(use):
+                if sum(map(on[k].__getitem__, D)) < min_days:
+                    continue
+                m, o2 = sum(Y[k]) / T, omega2_fast(Y[k], q)
+                if k in fam_now:
+                    cs = list(map(C[k].__getitem__, D))
+                    base[k] = (m, cols[c], cs, sum(cs) / T, cols[K + c])
+                if o2 > 0:
+                    se = math.sqrt(o2 / T)
+                    ts[k], stars[k] = m / se, [(x - m) / se for x in cols[c]]
+            tested += len(ts)
+            single += any(t > z1 for t in ts.values())
+            for j, e in enumerate(edges):
+                tj, sj = dict(ts), dict(stars)
+                if e:
+                    for k, (m, raw, cs, mc, rawc) in base.items():
+                        o2 = omega2_fast([y + e * c for y, c in zip(Y[k], cs)], q)
+                        tj.pop(k, None)
+                        if o2 > 0:
+                            se = math.sqrt(o2 / T)
+                            me = m + e * mc
+                            tj[k], sj[k] = me / se, [(x + e * c - me) / se for x, c in zip(raw, rawc)]
+                ks = list(tj)
+                got = {ks[i] for i in step_down([tj[k] for k in ks], [sj[k] for k in ks], cut)} if ks else set()
+                mine = got & set(fam_now)
+                rw[j] += bool(mine if e else got)
+                other[j] += bool(got - mine if e else got)
+            # 워크포워드: 거래일 앞에서부터 쌓은 합으로 창마다 거래 수, R 합, R 제곱합을 낸다
+            if not starts:
+                continue
+            acc = {k: [[0.0] + list(itertools.accumulate(s)) for s in (Y[k], map(C[k].__getitem__, D), map(Q[k].__getitem__, D))]
+                   for k in use}
+            sums = [[0.0, 0.0, 0.0] for _ in edges]
+            for i in starts:
+                hi = min(i + test, T)
+                cand = []
+                for k in use:
+                    y, c, _ = acc[k]
+                    cnt = c[i] - c[i - train]
+                    if cnt >= min_trades:
+                        cand.append(((y[i] - y[i - train]) / cnt, -k))
+                rest = max([x for x in cand if -x[1] not in fam_now], default=None)
+                mine = max([x for x in cand if -x[1] in fam_now], default=None)
+                for j, e in enumerate(edges):
+                    pick = max([x for x in (rest, (mine[0] + e, mine[1]) if mine else None) if x], default=None)
+                    if pick is None:
+                        continue
+                    y, c, s2 = acc[-pick[1]]
+                    cnt, tot, sq = c[hi] - c[i], y[hi] - y[i], s2[hi] - s2[i]
+                    if e and -pick[1] in fam_now:
+                        tot, sq = tot + e * cnt, sq + 2 * e * tot + e * e * cnt
+                    sums[j][0] += cnt
+                    sums[j][1] += tot
+                    sums[j][2] += sq
+            for j, (cnt, tot, sq) in enumerate(sums):
+                if cnt >= 2:
+                    m = tot / cnt
+                    sd = math.sqrt(max(0.0, sq - cnt * m * m) / (cnt - 1))
+                    wf[j] += m - 1.96 * sd / math.sqrt(cnt) > 0
+        out.append({"sessions": T, "tested": round(tested / float(reps), 1), "folds": len(starts), "single": single,
+                    "rows": [{"edge": e, "rw": rw[j], "rw_other": other[j], "wf": wf[j] if starts else None}
+                             for j, e in enumerate(edges)]})
+    return {"method": "planted edge on recentred trades, resampled sessions", "reps": reps, "boot": boot,
+            "seed": seed, "q": q, "data_q": data_q, "level": level, "edges": list(edges), "groups": len(fams),
+            "rules": len(trades), "with_trades": len(use), "base_sessions": n, "train": train, "test": test,
+            "min_trades": min_trades, "lengths": out}
+
+
+def planted_lines(pl):
+    head = "10. 심은 우위 잡아내기 (참고)"
+    if not pl:
+        return [head + ": 거래일이 모자라거나 거래가 없어 시험하지 못했습니다."]
+    n, es = float(pl["reps"]), pl["edges"]
+    pct = lambda k: "-" if k is None else "%.0f%%" % (100 * k / n)
+    L = [head + ": 평균을 0 으로 맞춘 자료에 우위를 심어 길이마다 %d번씩 다시 시험" % pl["reps"],
+         "   %s %s" % (krx.pad("거래당 심은 우위", 28), " ".join("%7s" % ("없음" if not e else "%+.1fR" % e) for e in es))]
+    for x in pl["lengths"]:
+        for key, label in (("rw", "동시 검정"), ("wf", "워크포워드")):
+            L.append("   %s %s" % (krx.pad("%d 거래일, %s" % (x["sessions"], label), 28),
+                                   " ".join("%7s" % pct(r[key]) for r in x["rows"])))
+    return L + ["   " + t for t in planted_text(pl)]
+
+
+def planted_text(pl):
+    """표 다음의 풀이 (문장 목록)."""
+    n, lens, es = float(pl["reps"]), pl["lengths"], pl["edges"]
+    each = lambda f: ", ".join("%d 거래일 %s" % (x["sessions"], f(x)) for x in lens)
+    pct = lambda k: "%.0f%%" % (100 * k / n)
+    out = ["시가 범위·손절·목표가 같은 규칙 한 묶음의 모든 거래에 같은 우위를 더했습니다. 묶음 %d개를 차례로 바꿔 가며 심었습니다. 동시 "
+           "검정 (Romano-Wolf) 은 심은 규칙이 하나라도 통과한 비율이고, 워크포워드는 시험 기간 성적이 0 보다 크다고 나온 비율입니다 "
+           "(고른 규칙이 심은 묶음인지는 따지지 않습니다)." % pl["groups"]]
+    if not es[0]:
+        out.append("'없음' 칸만 뜻이 다릅니다. 심은 것이 없는데 통과했다고 나온 (잘못된) 비율입니다.")
+    show = next((i for i, e in enumerate(es) if abs(e - PLANT_SHOW) < 1e-9), None)
+    if show is not None:
+        out.append("거래당 %+.1fR 우위를 동시 검정이 잡아낸 비율은 %s 입니다." % (PLANT_SHOW, each(lambda x: pct(x["rows"][show]["rw"]))))
+
+    def smallest(x):
+        e = next((r["edge"] for r in x["rows"] if r["edge"] and r["rw"] >= PLANT_SHARE * n), None)
+        return "%+.1fR" % e if e else "없음"
+    out.append("시험한 크기 (%sR) 가운데 동시 검정이 열 번에 여덟 번 이상 잡아낸 가장 작은 것은 %s 입니다. 통과한 규칙이 없어도 이보다 "
+               "작은 우위는 자료가 짧아 못 본 것일 수 있습니다." % (", ".join("%g" % e for e in es if e), each(smallest)))
+    if not es[0]:
+        ci = {x["sessions"]: wilson(x["rows"][0]["rw"], n) for x in lens}
+        out.append("동시 검정에서 아무것도 심지 않았는데 하나라도 통과한 비율은 %s 입니다. 목표는 %g%% 이하입니다." % (
+            each(lambda x: "%s (95%% 구간 %.0f ~ %.0f%%)" % ((pct(x["rows"][0]["rw"]),) + tuple(
+                100 * v for v in ci[x["sessions"]]))), 100 * pl["level"]))
+        high = ["%d 거래일" % T for T, (lo, hi) in ci.items() if lo > pl["level"]]
+        if high:
+            out.append("%s에서는 목표보다 자주 잘못 통과하니, 통과한 규칙이 나와도 그만큼 덜 믿어야 합니다." % ", ".join(high))
+        unsure = ["%d 거래일" % T for T, (lo, hi) in ci.items() if lo <= pl["level"] < hi]
+        if unsure:
+            out.append("%s은 구간이 목표를 걸쳐, 목표를 지키는지 이 횟수로는 말할 수 없습니다." % ", ".join(unsure))
+        out.append("문턱을 규칙 하나용으로 두면 이 비율은 %s 로 커집니다." % each(lambda x: pct(x["single"])))
+    out.append("비율마다 되풀이 횟수 (%d번) 에서 오는 오차가 많게는 ±%.0f%%포인트 (95%%) 입니다. 자료는 모두 지금 %d 거래일에서 다시 뽑아 "
+               "만든 것이라, 이 거래일들이 우연히 치우친 몫은 이 오차에 들어 있지 않습니다." % (
+                   pl["reps"], 100 * 1.96 * 0.5 / math.sqrt(n), pl["base_sessions"]))
+    out.append("우위가 모든 거래에서 같고 거래일끼리 독립이라고 친 값이라, 약해지거나 때에 따라 다른 실제 우위는 이보다 덜 잡힐 수 있습니다. "
+               "판정 문장은 바꾸지 않습니다.")
+    return out
+
+
+def experiment(sessions_by_symbol, grid, cost, train=120, test=20, min_trades=30, seed=19, planted=0, progress=None):
     dates = sorted({d for days in sessions_by_symbol.values() for d in days})
     if len(dates) < train + test:
         raise LabError("온전한 거래일이 %d일뿐입니다. --train %d + --test %d 보다 많아야 합니다" % (len(dates), train, test))
@@ -1220,17 +1513,20 @@ def experiment(sessions_by_symbol, grid, cost, train=120, test=20, min_trades=30
              if gross_profit > 0 else None,
              "filter_on_avg_R_net": round(mean(filt_on), 3) if filt_on else None, "filter_on_trades": len(filt_on),
              "filter_off_avg_R_net": round(mean(filt_off), 3) if filt_off else None, "filter_off_trades": len(filt_off)}
-    return {"dates": [dates[0], dates[-1]], "sessions": len(dates), "symbols": sorted(sessions_by_symbol),
-            "rules": len(grid), "table": table, "folds": folds,
-            "oos": {"trades": len(oos), "avg_R_net": round(mean(oos_nets), 3) if oos else None,
-                    "ci": bootstrap(oos_nets, seed), "win_rate": round(sum(1 for x in oos_nets if x > 0) / float(len(oos)), 3)
-                    if oos else None,
-                    "chosen_train_avg_R_net": round(mean(chosen), 3) if chosen else None},
-            "costs": costs, "pbo": pbo_cscv(trades, dates, min_trades),
-            "dsr": deflated_sharpe(trades, dates, [name(v) for v in grid]),
-            "rw": rw, "spa": sp, "mcs": mc,
-            "haircut": haircut(trades, dates, [name(v) for v in grid]),
-            "settings": {"train": train, "test": test, "min_trades": min_trades, "cost": cost}}
+    res = {"dates": [dates[0], dates[-1]], "sessions": len(dates), "symbols": sorted(sessions_by_symbol),
+           "rules": len(grid), "table": table, "folds": folds,
+           "oos": {"trades": len(oos), "avg_R_net": round(mean(oos_nets), 3) if oos else None,
+                   "ci": bootstrap(oos_nets, seed), "win_rate": round(sum(1 for x in oos_nets if x > 0) / float(len(oos)), 3)
+                   if oos else None,
+                   "chosen_train_avg_R_net": round(mean(chosen), 3) if chosen else None},
+           "costs": costs, "pbo": pbo_cscv(trades, dates, min_trades),
+           "dsr": deflated_sharpe(trades, dates, [name(v) for v in grid]),
+           "rw": rw, "spa": sp, "mcs": mc,
+           "haircut": haircut(trades, dates, [name(v) for v in grid]),
+           "settings": {"train": train, "test": test, "min_trades": min_trades, "cost": cost}}
+    if planted:
+        res["planted"] = planted_edge(trades, dates, grid, train, test, min_trades, reps=planted, seed=seed, progress=progress)
+    return res
 
 
 def verdict(res):
@@ -1308,6 +1604,8 @@ def report(res):
         L += [""] + mcs_lines(res["mcs"])
     if "haircut" in res:
         L += [""] + haircut_lines(res["haircut"])
+    if "planted" in res:
+        L += [""] + planted_lines(res["planted"])
     L += ["", verdict(res), NOTE]
     return L
 
@@ -1609,6 +1907,8 @@ def main(argv=None):
     q.add_argument("--min-trades", type=int, default=30, help="학습 기간에 고를 수 있는 최소 거래 수")
     q.add_argument("--slip-ticks", type=int, default=1, help="손절·시간 청산 때 밀리는 호가 칸 (기본 1)")
     q.add_argument("--stop-pct", type=float, help="진입가 아래 X%% 손절 규칙도 시험 (설정 stop_rule 이 pct:X 면 자동)")
+    q.add_argument("--planted", nargs="?", type=int, const=PLANT_REPS, default=0, metavar="N",
+                   help="우위를 심은 자료로도 시험해 잡아내는 비율을 낸다 (길이마다 N번, 기본 %d)" % PLANT_REPS)
     q.add_argument("--config", default="trader-kr/config.json")
     q.add_argument("--offline", metavar="DIR", help="저장된 1분봉 파일 폴더")
     q.add_argument("--now")
@@ -1647,14 +1947,6 @@ def main(argv=None):
             raise LabError("--symbols 나 --top 을 주세요")
         if a.train < 20 or a.test < 5:
             raise LabError("--train 은 20 이상, --test 는 5 이상입니다")
-        progress = None if a.json else (lambda m: print(m, file=sys.stderr))
-        if progress:
-            progress("1분봉을 모읍니다: %d종목, 거래일 %d일..." % (len(syms), a.sessions))
-        end = now.date() if now.time() >= datetime.time(15, 31) else now.date() - datetime.timedelta(days=1)
-        by = load(syms, end, a.sessions, a.offline, progress)
-        if not by:
-            raise LabError("자료를 받은 종목이 없습니다")
-        cost = cost_of(cfg, a.slip_ticks)
         stop_pct = a.stop_pct
         rule = str(cfg.get("stop_rule") or "").strip().lower()
         if stop_pct is None and rule.startswith("pct:"):
@@ -1664,9 +1956,21 @@ def main(argv=None):
                 raise LabError("설정 stop_rule %r 를 읽지 못했습니다 (예: pct:5)" % cfg.get("stop_rule"))
         if stop_pct is not None and not 0 < stop_pct < 30:
             raise LabError("--stop-pct 는 0 과 30 사이입니다")
+        grid = default_grid(stop_pct)
+        groups = len({plant_group(v) for v in grid})
+        if a.planted and a.planted < groups:
+            raise LabError("--planted 는 %d 이상입니다 (규칙 묶음 %d개에 한 번씩은 심어야 합니다)" % (groups, groups))
+        progress = None if a.json else (lambda m: print(m, file=sys.stderr))
+        if progress:
+            progress("1분봉을 모읍니다: %d종목, 거래일 %d일..." % (len(syms), a.sessions))
+        end = now.date() if now.time() >= datetime.time(15, 31) else now.date() - datetime.timedelta(days=1)
+        by = load(syms, end, a.sessions, a.offline, progress)
+        if not by:
+            raise LabError("자료를 받은 종목이 없습니다")
+        cost = cost_of(cfg, a.slip_ticks)
         if stop_pct and progress:
             progress("진입가 아래 %g%% 손절 규칙 32개를 더해 80개 규칙을 시험합니다." % stop_pct)
-        res = experiment(by, default_grid(stop_pct), cost, a.train, a.test, a.min_trades)
+        res = experiment(by, grid, cost, a.train, a.test, a.min_trades, planted=a.planted, progress=progress)
         res["verdict"] = verdict(res)
         # 과최적화 확률 풀이 (숫자 줄 다음): 그림 화면은 이 글을 파일 그대로 옮긴다
         res["pbo_text"] = " ".join(x.strip() for x in pbo_lines(res["pbo"])[1:]) if res.get("pbo") else None
@@ -1675,6 +1979,8 @@ def main(argv=None):
         res["spa_text"] = " ".join(x.strip() for x in spa_lines(res["spa"])[1:]) if res.get("spa") else None
         res["mcs_text"] = " ".join(x.strip() for x in mcs_lines(res["mcs"])[1:]) if res.get("mcs") else None
         res["haircut_text"] = " ".join(x.strip() for x in haircut_lines(res["haircut"])[1:]) if res.get("haircut") else None
+        if a.planted:
+            res["planted_text"] = " ".join(planted_text(res["planted"])) if res.get("planted") else None
         if a.write:
             krx.write_json(a.write, res)
         if a.json:

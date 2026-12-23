@@ -1874,6 +1874,107 @@ def haircut_block(lab, variants=None):
     return "".join(out)
 
 
+def planted_svg(pl):
+    """심은 우위 잡아내기: 칸 둘 (동시 검정, 워크포워드), 가로 = 거래당 심은 우위, 세로 = 잡아낸 비율. 지금 길이는 회색 선,
+    더 긴 자료는 초록 선. 심지 않은 것 (빈 점) 은 잘못 통과한 비율이라 선에 잇지 않는다. 점에 마우스를 올리면 숫자."""
+    lens, reps = pl.get("lengths") or [], pl.get("reps")
+    edges = pl.get("edges") or []
+    if not lens or not reps or len(edges) < 2:
+        return None
+    H, top, bot = 268, 52, 208
+    pw, x0s = 300, (48, 432)
+    colors = [INK3] + [ACC] * (len(lens) - 1) if len(lens) > 1 else [ACC]
+    hi = max(edges)
+    show = min([i for i, e in enumerate(edges) if e], key=lambda i: abs(edges[i] - 0.2))
+
+    def Y(v):
+        return bot - (bot - top) * v
+    s = ["<svg viewBox='0 0 %d %d' role='img' aria-label='%s'>" % (W, H, esc(tr(
+        "거래당 심은 우위에 따라 동시 검정과 워크포워드가 잡아낸 비율",
+        "Share of samples in which the Romano-Wolf test and the walk-forward find the planted edge, by its size")))]
+    for x0, key, title in ((x0s[0], "rw", tr("동시 검정 (Romano-Wolf) 이 잡아낸 비율", "Found by the Romano-Wolf test")),
+                           (x0s[1], "wf", tr("워크포워드가 잡아낸 비율", "Found by the walk-forward"))):
+        def X(e, x0=x0):
+            return x0 + 14 + (pw - 28) * e / hi
+        s.append(t(x0, 18, title, 13, INK, "start", 700))
+        for v in (0, 0.25, 0.5, 0.75, 1):
+            s.append("<line x1='%d' x2='%d' y1='%.1f' y2='%.1f' stroke='%s'/>" % (x0, x0 + pw, Y(v), Y(v), GRID if v else LINE))
+            s.append(t(x0 - 6, Y(v) + 4, pct(v), 11, INK3, "end"))
+        for e in edges:
+            s.append(t(X(e), bot + 18, "%+.1fR" % e if e else tr("없음", "none"), 11, INK3, "middle"))
+        labels = []
+        for li, (x, c) in enumerate(zip(lens, colors)):
+            got = {r["edge"]: r[key] for r in x["rows"] if r.get(key) is not None}
+            pts = [(e, k / float(reps)) for e, k in got.items()]
+            line = [(e, v) for e, v in pts if e]
+            if not line:
+                continue
+            s.append("<polyline fill='none' stroke='%s' stroke-width='2' stroke-linejoin='round' points='%s'/>" % (
+                c, " ".join("%.1f,%.1f" % (X(e), Y(v)) for e, v in line)))
+            for e, v in pts:
+                tip = (tr("%(T)d 거래일, 거래당 %(e)+.1fR: %(p)s 잡아냄 (%(n)d번 중 %(k)d번)",
+                          "%(T)d sessions, %(e)+.1fR a trade: found in %(p)s (%(k)d of %(n)d samples)") if e else
+                       tr("%(T)d 거래일, 심은 우위 없음: %(p)s 잘못 통과 (%(n)d번 중 %(k)d번)",
+                          "%(T)d sessions, nothing planted: false pass in %(p)s (%(k)d of %(n)d samples)")) % {
+                              "T": x["sessions"], "e": e, "p": "%.0f%%" % (100.0 * got[e] / reps), "n": reps, "k": got[e]}
+                s.append("<circle cx='%.1f' cy='%.1f' r='4.5' fill='%s' stroke='%s' stroke-width='%s'><title>%s</title></circle>"
+                         % (X(e), Y(v), c if e else "#fff", "#fff" if e else c, "1.5" if e else "2", esc(tip)))
+            for e, v in pts:
+                if e == edges[show]:
+                    last = li and li == len(lens) - 1
+                    labels.append(halo(t(X(e) + (-10 if last else 10), Y(v) + 4, tr("%d 거래일 %s", "%d sessions %s") % (
+                        x["sessions"], "%.0f%%" % (100.0 * got[e] / reps)), 12, INK, "end" if last else "start", 700)))
+        s += labels
+    s.append(t(W - 28, bot + 44, tr("거래당 심은 우위 (비용 뺀 R) →. 빈 점은 아무것도 심지 않았을 때 잘못 통과한 비율",
+                                    "edge planted per trade (R after costs) →; hollow dots: false passes with nothing planted"),
+               11, INK3, "end"))
+    s.append("</svg>")
+    return "".join(s)
+
+
+def planted_block(lab):
+    """심은 우위 잡아내기 (lab.json 의 planted, lab.py run --planted 일 때만). 풀이 글은 planted_text 를 그대로 옮긴다."""
+    pl = lab.get("planted") or {}
+    lens, reps, edges = pl.get("lengths") or [], pl.get("reps"), pl.get("edges") or []
+    svg = planted_svg(pl)
+    if not svg:
+        return ""
+    show = min([i for i, e in enumerate(edges) if e], key=lambda i: abs(edges[i] - 0.2))
+    out = ["<h3>%s</h3>" % esc(tr("심은 우위 잡아내기: 거래당 %+.1fR 우위를 동시 검정이 알아본 비율 %s",
+                                  "Can the lab find an edge that is there? %+.1fR a trade, found by the Romano-Wolf test: %s")
+                               % (edges[show], ", ".join(tr("%d 거래일 %s", "%d sessions %s") % (
+                                   x["sessions"], "%.0f%%" % (100.0 * x["rows"][show]["rw"] / reps)) for x in lens)))]
+    out.append("<p class='sub'>%s</p>" % esc(tr(
+        "통과한 규칙이 없다는 답은 우위가 없어서일 수도, 자료가 짧아 못 본 것일 수도 있습니다. 그래서 답을 아는 자료로 시험합니다. "
+        "규칙마다 거래당 평균을 0 으로 맞추고 거래일을 하루씩 다시 뽑아 자료를 길이마다 %d개 만든 뒤, 시가 범위·손절·목표가 같은 규칙 한 "
+        "묶음의 모든 거래에 같은 우위를 더해 (묶음은 차례로 바꿈) 두 검정을 다시 돌렸습니다.",
+        "When no rule passes, there may be no edge, or the data may be too short to show it. So the lab is tested on data "
+        "where the answer is known. Each rule's average per trade is set to zero, sessions are redrawn one by one to make "
+        "%d samples for each length, the same edge is added to every trade of one group of rules (same opening range, stop "
+        "and target; a different group in turn), and both tests are run again.") % reps))
+    out.append("<div class='chart'>%s</div>" % svg)
+    out.append("<p class='note'>%s</p>" % esc(tr(
+        "워크포워드는 고른 규칙의 시험 기간 평균 R 의 95%% 구간 아래쪽이 0 보다 큰지를 봅니다 (여기서만 구간을 정규 근사로 냄. 고른 규칙이 심은 "
+        "묶음인지는 따지지 않음). "
+        "동시 검정은 자료마다 거래일을 %d번 다시 뽑습니다. 시드 %s.",
+        "The walk-forward counts as finding it when the low end of the 95%% interval for the picked rules' test average is "
+        "above zero (normal approximation, here only), whether or not a picked rule was a planted one. The Romano-Wolf test redraws sessions %d times per sample. Seed %s.")
+        % (pl.get("boot") or 0, pl.get("seed"))))
+    if lab.get("planted_text"):
+        out.append(quote(as_printed(("실험실이 쓴 심은 우위 풀이", "The lab's note on the planted edge")), lab["planted_text"]))
+
+    def share(k):
+        return "-" if k is None else "%.0f%%" % (100.0 * k / reps)      # lab.py 의 표와 같은 식 (반올림까지)
+    rows = []
+    for x in lens:
+        for key, label in (("rw", tr("동시 검정", "Romano-Wolf")), ("wf", tr("워크포워드", "walk-forward"))):
+            rows.append([tr("%d 거래일, %s", "%d sessions, %s") % (x["sessions"], label)] + [share(r.get(key)) for r in x["rows"]])
+    out.append(details(tr("잡아낸 비율을 표로 보기", "See the shares as a table"), table(
+        [tr("거래당 심은 우위", "Edge planted per trade")] + ["%+.1fR" % e if e else tr("없음 (잘못 통과)", "none (false pass)")
+                                                       for e in edges], rows, "num")))
+    return "".join(out)
+
+
 def lab_section(lab, head="h3"):
     oos, st = lab.get("oos") or {}, lab.get("settings") or {}
     table_ = lab.get("table") or []
@@ -1923,6 +2024,7 @@ def lab_section(lab, head="h3"):
     out.append(spa_block(lab, variants))
     out.append(mcs_block(lab, variants))
     out.append(haircut_block(lab, variants))
+    out.append(planted_block(lab))
     groups = knob_groups(table_)
     ksvg = knobs_svg(groups) if groups else None
     if ksvg:

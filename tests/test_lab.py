@@ -981,6 +981,200 @@ class BlockLengths(unittest.TestCase):
         self.assertNotIn("덩어리", lab.verdict(res))                       # 판정 문장은 그대로
 
 
+class PlantedEdge(unittest.TestCase):
+    """심은 우위 잡아내기 (planted_edge): 답을 아는 자료로 6번 검정과 워크포워드를 시험한다."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.by = {"SYN001": lab.full_sessions(synth.make_history()), "SYN002": lab.full_sessions(second_symbol())}
+        cls.grid = lab.default_grid()
+        cls.dates = sorted({d for days in cls.by.values() for d in days})
+        cls.trades = [[dict(t, date=d) for days in cls.by.values() for d, Dd in days.items()
+                       for t in [lab.run_rule(Dd, v, COST)] if t] for v in cls.grid]
+
+    def run_it(self, **kw):
+        kw = dict(dict(reps=24, boot=60, lengths=[62]), **kw)
+        return lab.planted_edge(self.trades, self.dates, self.grid, 30, 10, 10, **kw)
+
+    def test_fast_kernel_is_the_same_number(self):
+        import random
+        for n in (5, 40, 62, 250):
+            xs = [random.Random(n).gauss(0.1, 1) for _ in range(n)]
+            for q in (0.125, 0.25, 0.5, 1.0):
+                self.assertAlmostEqual(lab.omega2_fast(xs, q), lab.spa_omega2(xs, q), places=10)
+
+    def test_block_spans(self):
+        import random
+        rng = random.Random(4)
+        lens = []
+        for q in (0.25, 1.0):
+            for _ in range(300):
+                a, b = lab.block_spans(50, 80, q, rng)
+                self.assertEqual(sum(y - x for x, y in zip(a, b)), 80)
+                self.assertTrue(all(0 <= x < 50 and y > x for x, y in zip(a, b)))
+                if q < 1:
+                    lens += [y - x for x, y in zip(a, b)][:-1]               # 마지막 덩어리는 잘린다
+                else:
+                    self.assertEqual(len(a), 80)                             # 하루씩
+        self.assertAlmostEqual(statistics.mean(lens), 4, delta=0.2)
+        self.assertAlmostEqual(lens.count(1) / len(lens), 0.25, delta=0.03)  # 기하분포: 한 날짜리가 1/4
+
+    def test_pack_sums_every_column_at_once(self):
+        import random
+        rng = random.Random(8)
+        cols = [[rng.gauss(0, 3) for _ in range(30)] for _ in range(7)]
+        idx = [rng.randrange(30) for _ in range(90)]
+        days = lab.pack(cols)
+        got = lab.unpack_means(sum(days[i] for i in idx), 7, 90)
+        for c, g in zip(cols, got):
+            self.assertAlmostEqual(g, sum(c[i] for i in idx) / 90, places=6)
+
+    @staticmethod
+    def passed_by_adjusted_p(ts, stars, level=0.05):
+        """Romano·Wolf 2016 의 조정 p 로 통과한 규칙 번호."""
+        order, out, p = sorted(range(len(ts)), key=lambda i: -ts[i]), set(), 0.0
+        for a, k in enumerate(order):
+            over = sum(1 for top in zip(*[stars[j] for j in order[a:]]) if max(top) >= ts[k])
+            p = max(p, (over + 1) / (len(stars[0]) + 1.0))
+            if p > level:
+                break
+            out.add(k)
+        return out
+
+    def test_step_down_equals_adjusted_p(self):
+        import random
+        sizes = set()
+        for seed in range(60):
+            rng = random.Random(seed)
+            ts = [rng.gauss(1.2, 1.5) for _ in range(6)]
+            shared = [rng.gauss(0, 0.7) for _ in range(99)]
+            stars = [[c + rng.gauss(0, 0.7) for c in shared] for _ in ts]
+            got = lab.step_down(ts, stars, 4)                               # 99번 중 4번까지: (4 + 1) / 100 = 5%
+            self.assertEqual(got, self.passed_by_adjusted_p(ts, stars))
+            sizes.add(len(got))
+        self.assertGreater(len(sizes), 3)
+
+    def test_every_sample_by_hand(self):
+        """코드가 쓴 뽑기를 가로채, 거래 목록에서 정의대로 다시 센 횟수와 맞춘다."""
+        calls, real = [], lab.block_spans
+
+        def spy(n, size, q, rng):
+            calls.append((q, real(n, size, q, rng)))
+            return calls[-1][1]
+        lab.block_spans = spy
+        try:
+            res = self.run_it(reps=12, boot=39, lengths=[50], edges=(0.0, 0.4))
+        finally:
+            lab.block_spans = real
+        self.assertEqual(len(calls), 12 * 40)
+        T, n, day = 50, len(self.dates), []
+        for rs in self.trades:
+            m = statistics.mean(x["R_net"] for x in rs)
+            day.append([[x["R_net"] - m for x in rs if x["date"] == d] for d in self.dates])
+        fams = {}
+        for k, v in enumerate(self.grid):
+            fams.setdefault((v["or_minutes"], v["stop"], v["target_r"]), []).append(k)
+        fams = list(fams.values())
+        self.assertEqual([len(f) for f in fams], [4] * 12)
+        want = [[0, 0, 0], [0, 0, 0]]
+        for rep in range(12):
+            q, (a, b) = calls.pop(0)
+            self.assertEqual(q, 1.0)                                         # 자료는 하루씩 다시 뽑는다
+            D = [i % n for x, y in zip(a, b) for i in range(x, y)]
+            draws = [[i % T for x, y in zip(*calls.pop(0)[1]) for i in range(x, y)] for _ in range(39)]
+            for j, e in enumerate((0.0, 0.4)):
+                add = [e if k in fams[rep] else 0.0 for k in range(48)]
+                ks, ts, stars = [], [], []
+                for k in range(48):
+                    ys = [sum(r + add[k] for r in day[k][i]) for i in D]
+                    if sum(1 for i in D if day[k][i]) < 10:
+                        continue
+                    m, se = statistics.mean(ys), math.sqrt(lab.spa_omega2(ys, 0.25) / T)
+                    ks.append(k)
+                    ts.append(m / se)
+                    stars.append([(sum(ys[i] for i in d) / T - m) / se for d in draws])
+                got = {ks[i] for i in self.passed_by_adjusted_p(ts, stars)}
+                mine = got & set(fams[rep])
+                want[j][0] += bool(mine if e else got)
+                want[j][1] += bool(got - mine if e else got)
+                out = []
+                for i in range(30, T, 10):                                   # 워크포워드: 앞 30일에서 고르고 뒤 10일에서 확인
+                    seen = [(k, [r + add[k] for u in D[i - 30:i] for r in day[k][u]]) for k in range(48)]
+                    seen = [(round(statistics.mean(rs), 9), -k) for k, rs in seen if len(rs) >= 10]
+                    if seen:
+                        k = -max(seen)[1]
+                        out += [r + add[k] for u in D[i:i + 10] for r in day[k][u]]
+                if len(out) >= 2:
+                    want[j][2] += statistics.mean(out) - 1.96 * statistics.stdev(out) / math.sqrt(len(out)) > 0
+        self.assertEqual([[r["rw"], r["rw_other"], r["wf"]] for r in res["lengths"][0]["rows"]], want)
+        self.assertGreater(want[1][0], want[0][0])
+
+    def test_big_edges_are_found_and_no_edge_is_not(self):
+        res = self.run_it(lengths=[62, 125])
+        self.assertEqual(res, self.run_it(lengths=[62, 125]))                # 시드 고정: 같은 답
+        self.assertEqual((res["reps"], res["groups"], res["rules"], res["with_trades"]), (24, 12, 48, 48))
+        for x in res["lengths"]:
+            rows = {r["edge"]: r for r in x["rows"]}
+            self.assertLess(rows[0.0]["rw"], 10)                             # 우위가 없으면 드물게만 통과한다
+            self.assertGreater(rows[0.5]["rw"], 18)                          # 큰 우위는 거의 늘 잡는다
+            self.assertGreater(x["single"], rows[0.0]["rw"])                 # 문턱이 규칙 하나용이면 더 자주 잘못 통과한다
+        a, b = res["lengths"]
+        self.assertGreater(b["rows"][2]["rw"], a["rows"][2]["rw"])           # +0.2R: 자료가 길수록 더 잡는다
+
+    def test_too_little_data(self):
+        self.assertIsNone(lab.planted_edge(self.trades, self.dates[:9], self.grid, 30, 10, 10, reps=12, boot=39))
+        self.assertIsNone(lab.planted_edge([[] for _ in self.grid], self.dates, self.grid, 30, 10, 10, reps=12, boot=39))
+        with self.assertRaises(lab.LabError):
+            self.run_it(boot=10)                                             # 10번으로는 5% 수준을 낼 수 없다
+        self.assertIn("시험하지 못했습니다", lab.planted_lines(None)[0])
+
+    def test_command_wants_every_group_once(self):
+        for extra, need in (([], 12), (["--stop-pct", "5"], 20)):
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                code = lab.main(["run", "--symbols", "SYN001", "--offline", "no-such-folder", "--planted", str(need - 1)] + extra)
+            self.assertEqual(code, 1)                                        # 자료를 읽기 전에 멈춘다
+            self.assertIn("--planted 는 %d 이상입니다" % need, err.getvalue())
+        groups = {}
+        for v in lab.default_grid(5):
+            groups.setdefault(lab.plant_group(v), []).append(v)
+        self.assertEqual([len(g) for g in groups.values()], [4] * 20)
+
+    def test_lengths_and_interval(self):
+        self.assertEqual([lab.plant_lengths(n) for n in (62, 166, 167, 250, 400, 600)],
+                         [[62, 250], [166, 250], [167, 500], [250, 500], [400, 750], [600]])
+        lo, hi = lab.wilson(21, 240)
+        self.assertAlmostEqual(lo, 0.0579, places=4)                         # 21 / 240: 손으로 (0.0955 ± 0.0366) / 1.0160
+        self.assertAlmostEqual(hi, 0.1301, places=4)
+        self.assertEqual(lab.wilson(0, 50)[0], 0.0)
+
+    def test_report_and_verdict(self):
+        plain = lab.experiment(self.by, self.grid, COST, train=30, test=10, min_trades=10)
+        self.assertNotIn("planted", plain)                                   # --planted 를 줄 때만 낸다
+        self.assertNotIn("심은 우위", "\n".join(lab.report(plain)))
+        rows = [{"edge": e, "rw": a, "rw_other": 1, "wf": b} for e, a, b in ((0.0, 24, 1), (0.1, 30, 2), (0.2, 90, 9), (0.3, 200, 80))]
+        long = [dict(r, rw=min(240, 2 * r["rw"]) if r["edge"] else 8) for r in rows]
+        res = dict(plain, planted={"reps": 240, "groups": 12, "edges": [0.0, 0.1, 0.2, 0.3], "level": 0.05, "base_sessions": 62, "lengths": [
+            {"sessions": 62, "single": 96, "rows": rows}, {"sessions": 250, "single": 84, "rows": long}]})
+        text = "\n".join(lab.report(res))
+        self.assertIn("10. 심은 우위 잡아내기 (참고)", text)
+        self.assertRegex(text, r"62 거래일, 동시 검정 +10% +12% +38% +83%")
+        self.assertRegex(text, r"62 거래일, 워크포워드 +0% +1% +4% +33%")
+        self.assertIn("거래당 +0.2R 우위를 동시 검정이 잡아낸 비율은 62 거래일 38%, 250 거래일 75% 입니다.", text)
+        self.assertIn("시험한 크기 (0.1, 0.2, 0.3R) 가운데 동시 검정이 열 번에 여덟 번 이상 잡아낸 가장 작은 것은 62 거래일 +0.3R, "
+                      "250 거래일 +0.3R 입니다.", text)
+        self.assertIn("62 거래일 10% (95% 구간 7 ~ 14%), 250 거래일 3% (95% 구간 2 ~ 6%) 입니다. 목표는 5% 이하입니다.", text)
+        self.assertIn("62 거래일에서는 목표보다 자주 잘못 통과하니", text)
+        self.assertIn("   250 거래일은 구간이 목표를 걸쳐", text)
+        self.assertIn("62 거래일 40%, 250 거래일 35% 로 커집니다.", text)
+        self.assertEqual(lab.verdict(res), lab.verdict(plain))               # 판정 문장은 그대로
+        res["planted"]["lengths"] = [dict(res["planted"]["lengths"][0], rows=[dict(r, rw=5) for r in rows])]
+        text = " ".join(lab.planted_text(res["planted"]))
+        self.assertIn("가장 작은 것은 62 거래일 없음 입니다.", text)
+        self.assertNotIn("목표보다 자주", text)
+        self.assertNotIn("걸쳐", text)                                       # 5 / 240 의 구간은 목표 아래다
+
+
 class SharpeHaircut(unittest.TestCase):
     """여러 번 시험한 만큼 깎은 샤프 (Harvey, Liu 2015)."""
 

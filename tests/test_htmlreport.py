@@ -43,7 +43,7 @@ class FromDemo(unittest.TestCase):
         cls.dir = os.path.join(cls.tmp, "demo")
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            code = demo.main(["--dir", cls.dir, "--replays", "300"])
+            code = demo.main(["--dir", cls.dir, "--replays", "300", "--planted", "24"])
         cls.text = out.getvalue()
         assert code == 0, cls.text
         with open(os.path.join(cls.dir, "trader-kr", "report.html"), encoding="utf-8") as fh:
@@ -161,7 +161,7 @@ class FromDemo(unittest.TestCase):
         en = htmlreport.english(htmlreport.lab_page, self.k("lab.json"), d)
         self.assertEqual(korean_left(en, [low["verdict_text"], syn["verdict_text"], lab["verdict"], lab["pbo_text"],
                                               lab["dsr_text"], lab["rw_text"], lab["spa_text"], lab["mcs_text"],
-                                              lab["haircut_text"]]), [])
+                                              lab["haircut_text"], lab["planted_text"]]), [])
         self.assertIn("ORB15 low-stop 1.5R", en)
 
     def test_lab_command_needs_a_lab_file_or_a_lock(self):
@@ -259,7 +259,7 @@ class FromDemo(unittest.TestCase):
             allowed += res["info"] + res["warnings"] + res["reasons"]
         lab = read(self.k("lab.json"))
         allowed += [lab["verdict"], lab["pbo_text"], lab["dsr_text"], lab["rw_text"], lab["spa_text"],   # 실험실 판정과 풀이
-                    lab["mcs_text"], lab["haircut_text"]]                                                  # (파일 그대로)
+                    lab["mcs_text"], lab["haircut_text"], lab["planted_text"]]                                                  # (파일 그대로)
         return allowed
 
     def test_time_machine_counts_same_bar_replays(self):
@@ -458,6 +458,24 @@ class FromDemo(unittest.TestCase):
         self.assertEqual(len(re.findall("<circle[^>]*fill='%s'" % htmlreport.ACC, svg)), 1)
         self.assertIn("가장 높은 샤프 +1.58 → BHY +0.40", svg)
         self.assertIn("가장 높은 샤프 +1.58 → +0.40 (BHY, 75% 깎임)", htmlreport.haircut_block({"haircut": cut}))
+        pl = lab["planted"]                                          # 심은 우위: 글은 lab.json 그대로, 점은 자료 길이 x 우위 x 칸 둘
+        self.assertEqual([x["sessions"] for x in pl["lengths"]], [62, 250])
+        self.assertIn(htmlreport.esc(lab["planted_text"]), ko)
+        self.assertIn("Can the lab find an edge that is there? +0.2R a trade, found by the Romano-Wolf test: 62 sessions", en)
+        svg = htmlreport.planted_svg(pl)
+        self.assertEqual(svg.count("<circle"), 2 * 5 * 2)
+        self.assertEqual(len(re.findall("<circle[^>]*fill='#fff'", svg)), 4)                # 빈 점은 심지 않은 것
+        self.assertEqual(svg.count("<polyline"), 4)
+        for x in pl["lengths"]:
+            for key in ("rw", "wf"):
+                cells = "".join("<td>%.0f%%</td>" % (100.0 * r[key] / pl["reps"]) for r in x["rows"])
+                self.assertIn("<td>%d 거래일, %s</td>%s" % (x["sessions"], {"rw": "동시 검정", "wf": "워크포워드"}[key], cells), ko)
+                r = x["rows"][2]
+                self.assertIn("%d 거래일, 거래당 +0.2R: %.0f%% 잡아냄 (24번 중 %d번)" % (
+                    x["sessions"], 100.0 * r[key] / 24, r[key]), svg)
+        self.assertEqual(htmlreport.planted_block({}), "")            # --planted 없이 낸 lab.json
+        one = dict(pl, lengths=[dict(pl["lengths"][0], rows=[dict(r, wf=None) for r in pl["lengths"][0]["rows"]])])
+        self.assertEqual(htmlreport.planted_svg(one).count("<circle"), 5)                    # 시험 창이 없으면 그 칸은 비운다
         self.assertEqual(htmlreport.haircut_block({}), "")            # haircut 이 없는 예전 lab.json
         self.assertIn(htmlreport.NOTE_SYNTH, ko)
         self.assertNotIn(htmlreport.NOTE_TOSS, ko)

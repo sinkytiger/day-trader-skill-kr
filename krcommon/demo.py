@@ -47,6 +47,9 @@ class DemoError(Exception):
     pass
 
 
+PLANTED = 240                     # 실험실이 우위를 심어 시험하는 횟수 (자료 길이마다)
+
+
 def charts():
     """SYN001 = 마지막 날 10:15 에 범위를 넘는 62 거래일, SYN002 = 마지막 날까지 무작위 걸음인
     62 거래일, SYN003 = 범위를 한 번도 넘지 않는 하루."""
@@ -213,6 +216,20 @@ def block_lengths_en(rw, sp, mc):
             "and %s." % (lens, round(1 / rw["q"], 2), a, b, c))
 
 
+def planted_en(pl):
+    """심은 우위 잡아내기 (lab.json 의 planted) 한두 문장."""
+    i = next((i for i, e in enumerate(pl.get("edges") or []) if abs(e - 0.2) < 1e-9), None)
+    if i is None or not pl.get("lengths"):
+        return ""
+    n = float(pl["reps"])
+    def share(j):
+        return " and ".join("%.0f%% (%d sessions)" % (100 * x["rows"][j]["rw"] / n, x["sessions"]) for x in pl["lengths"])
+    return (" To see whether the lab would notice a real edge, every rule's average was set to zero and %+.1fR a trade was "
+            "added to one group of rules at a time (%d samples for each length): the Romano-Wolf test found it in %s. With "
+            "nothing added, some rule still passed in %s; the target is at most %.0f%%." % (
+                pl["edges"][i], pl["reps"], share(i), share(0), 100 * pl["level"]))
+
+
 def en_summary(folder, key):
     """한 단계의 영어 요약 (문장 하나). key 는 scanner, entry, exit, timemachine, budget, risk, journal, lab, forward,
     today."""
@@ -345,7 +362,7 @@ def en_summary(folder, key):
                 "the highest annualized Sharpe ratio, %+.2f, falls to %+.2f under BHY (%.0f%% cut)" % (
                     b["sharpe_year"], b["hsr_year_bhy"], 100 * b["cut_bhy"])) if b["sharpe"] > 0 else
                 "no rule has a Sharpe ratio above zero, so there is nothing to cut"))
-        return text
+        return text + planted_en(L.get("planted") or {})
     if key == "forward":
         F = read(folder, os.path.join("forward", FORWARD + ".json"))
         rule = htmlreport.rule_text(read(folder, os.path.join("forward", FORWARD + ".lock.json"))["variant"])
@@ -435,7 +452,7 @@ def example_journal(folder, seed=5):
     return path
 
 
-def demo(folder, replays, show, en=False):
+def demo(folder, replays, show, en=False, planted=PLANTED):
     show("합성 자료로 8단계를 돌립니다. 실제 시세가 아니고, 네트워크와 실제 키를 쓰지 않습니다.")
     if en:
         for line in en_wrap(EN_INTRO):
@@ -506,7 +523,7 @@ def demo(folder, replays, show, en=False):
     step(8, "전략 검증 실험실: 48개 규칙을 앞에서 고르고 뒤에서 확인", "trader-kr-lab")
     run(folder, "trader-kr-lab/lab.py", ["run", "--symbols", "SYN001,SYN002", "--offline", "bars", "--sessions", "62",
                                          "--train", "30", "--test", "10", "--min-trades", "10",
-                                         "--now", LAB_NOW, "--write"], show)
+                                         "--planted", str(planted), "--now", LAB_NOW, "--write"], show)
     gloss("lab")
     # 미래 검증: 결과를 보고 고르지 않도록, 1회차가 학습 기간 끝까지 고른 규칙을 그날 장 마감 뒤 잠근다
     lab = read(folder, "lab.json")
@@ -554,6 +571,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="키 없이 합성 자료로 8단계를 돌려 본다 (네트워크 안 씀).")
     ap.add_argument("--dir", default="trader-kr-demo", help="데모 파일을 만들 폴더 (기본 trader-kr-demo)")
     ap.add_argument("--replays", type=int, default=10000, help="타임머신 재생 횟수 (기본 10,000)")
+    ap.add_argument("--planted", type=int, default=PLANTED,
+                    help="실험실이 우위를 심어 시험하는 횟수, 12 이상 (기본 %d, 0 이면 건너뜀)" % PLANTED)
     ap.add_argument("--en", action="store_true",
                     help="단계마다 영어 요약을 붙인다 (English summary lines after each step)")
     a = ap.parse_args(argv)
@@ -562,7 +581,7 @@ def main(argv=None):
         print(text, flush=True)
 
     try:
-        demo(a.dir, a.replays, show, en=a.en)
+        demo(a.dir, a.replays, show, en=a.en, planted=a.planted)
     except DemoError as e:
         print("demo.py: %s" % e, file=sys.stderr)
         return 1

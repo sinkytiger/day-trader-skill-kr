@@ -24,7 +24,7 @@ class Demo(unittest.TestCase):
     def run_demo(self, folder=None, extra=()):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            code = demo.main(["--dir", folder or self.dir, "--replays", "300"] + list(extra))
+            code = demo.main(["--dir", folder or self.dir, "--replays", "300", "--planted", "12"] + list(extra))
         return code, out.getvalue()
 
     def test_readmes_show_real_demo_output(self):
