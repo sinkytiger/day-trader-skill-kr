@@ -18,7 +18,7 @@ and exchange warnings and halts.
 
 ![Offline demo: real output of the eight steps and the one-card view on three synthetic stocks](docs/demo.en.gif)
 
-**Try it without keys.** Three synthetic stocks, no network, no API keys, about 30 seconds. The scripts print Korean;
+**Try it without keys.** Three synthetic stocks, no network, no API keys, about 30 seconds (a minute on a machine with few cores). The scripts print Korean;
 `--en` adds an English summary after each step.
 
 ```bash
@@ -109,8 +109,8 @@ EN: Strategy lab: 48 opening-range rules on 2 stocks and 62 sessions. Each round
     candidates in it). Sharpe ratio haircut for the 48 rules tried (Harvey and Liu): no rule has a
     Sharpe ratio above zero, so there is nothing to cut. To see whether the lab would notice a real
     edge, every rule's average was set to zero and +0.2R a trade was added to one group of rules at
-    a time (240 samples for each length): the Romano-Wolf test found it in 28% (62 sessions) and 82%
-    (250 sessions). With nothing added, some rule still passed in 9% (62 sessions) and 4% (250
+    a time (240 samples for each length): the Romano-Wolf test found it in 22% (62 sessions) and 85%
+    (250 sessions). With nothing added, some rule still passed in 7% (62 sessions) and 4% (250
     sessions); the target is at most 5%.
 
 EN: Forward test: round 1 of the lab picked ORB15 mid-stop 1R cost-filter from data up to

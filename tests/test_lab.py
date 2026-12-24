@@ -5,6 +5,7 @@ import math
 import os
 import shutil
 import statistics
+import sys
 import tempfile
 import unittest
 
@@ -508,15 +509,17 @@ class RomanoWolf(unittest.TestCase):
         """Hansen (2005) 372쪽의 ω² 를 따로 짠 것."""
         n = len(xs)
         m = sum(xs) / float(n)
+        c = [x - m for x in xs]
 
         def g(i):
-            return sum((xs[j] - m) * (xs[j + i] - m) for j in range(n - i)) / n
+            return sum(map(float.__mul__, c, c[i:])) / n
         return g(0) + 2 * sum(((n - i) / float(n) * (1 - q) ** i + i / float(n) * (1 - q) ** (n - i)) * g(i) for i in range(1, n))
 
     @staticmethod
-    def fixed_level(trades, dates, names, seed=19, boot=1000, level=0.05, min_days=10, q=0.25):
+    def fixed_level(trades, dates, names, seed=19, boot=299, level=0.05, min_days=10, q=0.25):
         """2005 논문 Algorithm 4.1·4.2 와 부록 B.4 (정상 부트스트랩) 를 따로 짠 것: 단계마다 아직 남은 규칙들의 최댓값
-        분위수 d_j 로 거른다. 표준오차는 원자료의 커널 분산으로 정해 다시 뽑은 쪽에도 그대로 쓴다 (가정 4.1)."""
+        분위수 d_j 로 거른다. 표준오차는 커널 분산이고, 다시 뽑은 쪽은 뽑은 자료로 다시 낸다 (4.1절, 각주 22).
+        (통과한 규칙들, 첫 단계 문턱)."""
         import random
         T = len(dates)
         cols = [lab.session_series(rs, dates) for rs in trades]
@@ -530,27 +533,35 @@ class RomanoWolf(unittest.TestCase):
             idx = [rng.randrange(T)]         # 부록 B.4: 시작은 무작위, 확률 q 로 새 덩어리, 아니면 다음 날 (끝 다음은 처음)
             while len(idx) < T:
                 idx.append(rng.randrange(T) if rng.random() < q else (idx[-1] + 1) % T)
-            stars.append({i: (sum(cols[i][k] for k in idx) / float(T) - w[i]) / se[i] for i in keep})
-        rejected, active = set(), set(keep)
+            star = {}
+            for i in keep:
+                ys = [cols[i][k] for k in idx]
+                star[i] = (sum(ys) / float(T) - w[i]) / math.sqrt(RomanoWolf.kernel_var(ys, q) / T)
+            stars.append(star)
+        rejected, active, first = set(), set(keep), None
         while active:
             mx = sorted(max(r[i] for i in active) for r in stars)
             d = mx[int(math.ceil((1 - level) * boot)) - 1]
+            first = d if first is None else first
             new = {i for i in active if t[i] > d}
             if not new:
                 break
             rejected |= new
             active -= new
-        return {names[i] for i in rejected}
+        return {names[i] for i in rejected}, first
 
     NAMES = ["s1", "s2", "s3", "n1", "n2", "n3", "n4", "n5"]
 
     def test_finds_planted_rules_like_the_fixed_level_procedure(self):
-        for seed, want in ((5, {"s1", "s2", "s3"}), (6, {"s1", "s2", "s3"})):
+        for seed, want in ((5, {"s1", "s2", "s3"}), (6, {"s1", "s2"})):    # 6: 가장 약하게 심은 s3 은 조정 p 0.06
             trades, dates = self.make(seed=seed)
             rw = lab.romano_wolf(trades, dates, self.NAMES)
             got = {r["rule"] for r in rw["rows"] if r["reject"]}
             self.assertEqual(got, want, seed)
-            self.assertEqual(got, self.fixed_level(trades, dates, self.NAMES), seed)
+            short = lab.romano_wolf(trades, dates, self.NAMES, boot=299)      # 따로 짠 것은 느려서 299번으로 견준다
+            hand, first = self.fixed_level(trades, dates, self.NAMES)
+            self.assertEqual({r["rule"] for r in short["rows"] if r["reject"]}, hand, seed)
+            self.assertEqual(short["d1"], round(first, 3))
             self.assertEqual(rw["rejected"], len(want))
             self.assertEqual((rw["tested"], rw["sessions"], rw["boot"], rw["level"]), (8, 120, 1000, 0.05))
             top = rw["rows"][0]                                       # 초록 선 (첫 단계 문턱) 을 넘는 것과 통과가 같다
@@ -588,6 +599,13 @@ class RomanoWolf(unittest.TestCase):
         self.assertLess(abs(t), 0.75 * abs(iid_t))
         self.assertEqual(t > 0, iid_t > 0)
 
+    def test_redrawn_t_when_the_redraw_does_not_move(self):
+        """뽑힌 날의 성적이 모두 같으면 표준오차가 0 이다: 차이의 부호대로 무한대 (문턱을 낮추지 않는다)."""
+        self.assertEqual(lab.redrawn_t(0.2, 0.0, 60), float("inf"))
+        self.assertEqual(lab.redrawn_t(-0.2, 0.0, 60), float("-inf"))
+        self.assertEqual(lab.redrawn_t(0.0, 0.0, 60), 0.0)
+        self.assertAlmostEqual(lab.redrawn_t(0.2, 1.5, 60), 0.2 / math.sqrt(1.5 / 60))
+
     def test_copies_of_a_rule_do_not_raise_its_bar(self):
         """같은 규칙을 네 번 더 넣어도 그 규칙의 조정 p 와 첫 단계 문턱은 그대로다 (닮은 정도를 쓴다). 홀름은 커진다."""
         trades, dates = self.make(seed=5, means=(0.25, 0, 0, 0))
@@ -614,9 +632,10 @@ class RomanoWolf(unittest.TestCase):
     def test_texts(self):
         trades, dates = self.make(seed=5)
         text = " ".join(lab.rw_lines(lab.romano_wolf(trades, dates, self.NAMES)))
-        self.assertIn("평균이 0 보다 크다고 말할 수 있는 규칙 3개: s1 (t +3.82, 조정 p 0.001)", text)
+        self.assertIn("평균이 0 보다 크다고 말할 수 있는 규칙 3개: s1 (t +3.82, 조정 p 0.002)", text)
         self.assertIn("거래일을 덩어리째 1,000번 다시 뽑아 (정상 부트스트랩, 덩어리 평균 길이 4일)", text)
         self.assertIn("덩어리 평균 길이를 4일로 고정했습니다", text)
+        self.assertIn("다시 뽑을 때마다 그 자료로 다시 냅니다", text)
         self.assertNotIn("독립이고 같은 분포", text)
         self.assertIn("미래 검증으로 다시 확인하세요", text)
         trades, dates = self.make(seed=5, means=(0,) * 4)
@@ -906,7 +925,10 @@ class BlockLengths(unittest.TestCase):
         """8일 덩어리 (q = 1/8): 통과한 규칙은 따로 짠 단계 검정, t 는 따로 짠 커널 분산, MCS p 는 따로 짠 부록 절차와 같다."""
         trades, dates, names, rw, sp, mc = self.checked(seed=6)
         b8 = rw["by_block"][2]
-        self.assertEqual(set(b8["passed"]), RomanoWolf.fixed_level(trades, dates, names, q=0.125))
+        short = lab.romano_wolf(trades, dates, names, boot=299, q=0.125)
+        hand, first = RomanoWolf.fixed_level(trades, dates, names, q=0.125)
+        self.assertEqual(({r["rule"] for r in short["rows"] if r["reject"]}, short["d1"]), (hand, round(first, 3)))
+        self.assertEqual(set(b8["passed"]), hand)
         top = trades[names.index(b8["top"])]
         xs = lab.session_series(top, dates)
         self.assertEqual(b8["top_t"], round(statistics.mean(xs) / math.sqrt(RomanoWolf.kernel_var(xs, 0.125) / len(dates)), 3))
@@ -1041,18 +1063,56 @@ class PlantedEdge(unittest.TestCase):
             out.add(k)
         return out
 
-    def test_step_down_equals_adjusted_p(self):
+    def test_kernel_range(self):
+        """커널 분산 / 보통 분산은 lo ~ hi 안이고, 양 끝은 사인파 (느린 물결과 하루걸러 뒤집히는 것) 에서 닿는다."""
         import random
-        sizes = set()
-        for seed in range(60):
+        for n, q in ((20, 0.25), (62, 0.25), (63, 0.5), (40, 1.0)):
+            lo, hi = lab.kernel_range(n, q)
+            self.assertGreater(lo, 0)
+            for seed in range(40):
+                rng, x, xs = random.Random(seed), 0.0, []
+                for _ in range(n):
+                    x = (seed % 5 - 2) * 0.45 * x + rng.gauss(0, 1)
+                    xs.append(x)
+                ratio = lab.spa_omega2(xs, q) / statistics.pvariance(xs)
+                self.assertTrue(lo - 1e-9 <= ratio <= hi + 1e-9, (n, q, seed))
+        lo, hi = lab.kernel_range(62, 0.25)
+        for f, want in ((1, hi), (31, lo)):
+            xs = [math.cos(2 * math.pi * f * i / 62) for i in range(62)]
+            self.assertAlmostEqual(lab.spa_omega2(xs, 0.25) / statistics.pvariance(xs), want, places=9)
+
+    def test_skipping_does_not_change_the_answer(self):
+        """Redraws.passed 는 커널 분산을 거의 내지 않고도, 다시 뽑은 t 를 모두 내고 조정 p 로 거른 것과 같은 규칙을 통과시킨다."""
+        import random
+        sizes, used, full, below = set(), 0, 0, 0
+        for seed in range(40):
             rng = random.Random(seed)
-            ts = [rng.gauss(1.2, 1.5) for _ in range(6)]
-            shared = [rng.gauss(0, 0.7) for _ in range(99)]
-            stars = [[c + rng.gauss(0, 0.7) for c in shared] for _ in ts]
-            got = lab.step_down(ts, stars, 4)                               # 99번 중 4번까지: (4 + 1) / 100 = 5%
-            self.assertEqual(got, self.passed_by_adjusted_p(ts, stars))
+            T, q = rng.choice((30, 45, 62)), rng.choice((0.25, 0.5))
+            shared = [rng.gauss(0, 1) for _ in range(T)]
+            up = rng.choice((-0.6, 0.0, 0.5, 1.2))
+            cols = [[(c + rng.gauss(rng.choice((0, up)), 1)) * (rng.random() < 0.6) for c in shared] for _ in range(6)]
+            spans = [lab.block_spans(T, T, q, rng) for _ in range(99)]
+            R = lab.Redraws(T, q, spans, lab.kernel_range(T, q))
+            ts = {k: R.add(k, xs) for k, xs in enumerate(cols)}
+            ranked, stars = [], [[] for _ in cols]
+            for a, b in spans:
+                idx = [i % T for x, y in zip(a, b) for i in range(x, y)]
+                row = []
+                for k, xs in enumerate(cols):
+                    ys = [xs[i] for i in idx]
+                    m, m0 = sum(ys) / T, sum(xs) / T
+                    stars[k].append((m - m0) / math.sqrt(RomanoWolf.kernel_var(ys, q) / T))
+                    row.append((R.screen(k, m, sum(y * y for y in ys) / T), k))
+                ranked.append((sorted(row[:3], reverse=True), sorted(row[3:], reverse=True)))
+            got = R.passed(ts, ranked, 4)                                   # 99번 중 4번까지: (4 + 1) / 100 = 5%
+            used, full = used + sum(len(R.kept[k][2]) for k in ts), full + 6 * 99
+            self.assertEqual(got, self.passed_by_adjusted_p([ts[k] for k in range(6)], stars), seed)
+            self.assertAlmostEqual(R.star(2, 7), stars[2][7], places=9)
             sizes.add(len(got))
+            below += max(ts.values()) <= 0
         self.assertGreater(len(sizes), 3)
+        self.assertGreater(below, 0)                                        # 가장 큰 t 가 음수인 자료도 있었다
+        self.assertLess(used, 0.5 * full)
 
     def test_every_sample_by_hand(self):
         """코드가 쓴 뽑기를 가로채, 거래 목록에서 정의대로 다시 센 횟수와 맞춘다."""
@@ -1084,6 +1144,8 @@ class PlantedEdge(unittest.TestCase):
             draws = [[i % T for x, y in zip(*calls.pop(0)[1]) for i in range(x, y)] for _ in range(39)]
             for j, e in enumerate((0.0, 0.4)):
                 add = [e if k in fams[rep] else 0.0 for k in range(48)]
+                if not e:
+                    seen_stars = {}
                 ks, ts, stars = [], [], []
                 for k in range(48):
                     ys = [sum(r + add[k] for r in day[k][i]) for i in D]
@@ -1092,7 +1154,10 @@ class PlantedEdge(unittest.TestCase):
                     m, se = statistics.mean(ys), math.sqrt(lab.spa_omega2(ys, 0.25) / T)
                     ks.append(k)
                     ts.append(m / se)
-                    stars.append([(sum(ys[i] for i in d) / T - m) / se for d in draws])
+                    if (k, add[k]) not in seen_stars:                        # 다시 뽑을 때마다 표준오차도 다시
+                        seen_stars[k, add[k]] = [(statistics.mean(zs) - m) / math.sqrt(lab.spa_omega2(zs, 0.25) / T)
+                                                 for zs in ([ys[i] for i in d] for d in draws)]
+                    stars.append(seen_stars[k, add[k]])
                 got = {ks[i] for i in self.passed_by_adjusted_p(ts, stars)}
                 mine = got & set(fams[rep])
                 want[j][0] += bool(mine if e else got)
@@ -1127,6 +1192,41 @@ class PlantedEdge(unittest.TestCase):
         with self.assertRaises(lab.LabError):
             self.run_it(boot=10)                                             # 10번으로는 5% 수준을 낼 수 없다
         self.assertIn("시험하지 못했습니다", lab.planted_lines(None)[0])
+
+    def test_more_processes_same_answer(self):
+        """프로세스를 나눠도, 나눌 수 없어 하나로 돌려도 답이 같다."""
+        import importlib
+        one = self.run_it(boot=19)
+        self.assertEqual(self.run_it(boot=19, workers=2), one)               # 여기서는 다른 이름으로 불러서 하나로 돈다
+        started, real = [], lab.concurrent.futures.ProcessPoolExecutor
+
+        class Counted(real):
+            def __init__(self, *a, **k):
+                started.append(a)
+                super().__init__(*a, **k)
+        folder = os.path.dirname(os.path.abspath(lab.__file__))
+        sys.path.insert(0, folder)
+        lab.concurrent.futures.ProcessPoolExecutor = Counted
+        try:
+            named = importlib.import_module("lab")
+            self.assertEqual(os.path.dirname(os.path.abspath(named.__file__)), folder)
+            self.assertEqual(named.planted_edge(self.trades, self.dates, self.grid, 30, 10, 10, reps=24, boot=19, lengths=[62],
+                                                workers=2), one)
+        finally:
+            lab.concurrent.futures.ProcessPoolExecutor = real
+            sys.path.remove(folder)
+            sys.modules.pop("lab", None)
+        self.assertEqual(started, [(2,)])                                    # 정말 둘로 나눠 돌았다
+
+        def refuse(*a, **k):
+            raise OSError("no semaphores here")
+        lab.concurrent.futures.ProcessPoolExecutor, dumps = refuse, lab.pickle.dumps
+        lab.pickle.dumps = lambda x: b""
+        try:
+            self.assertEqual(self.run_it(boot=19, workers=2), one)
+        finally:
+            lab.concurrent.futures.ProcessPoolExecutor, lab.pickle.dumps = real, dumps
+        self.assertTrue(1 <= lab.spare_cores() <= 4)
 
     def test_command_wants_every_group_once(self):
         for extra, need in (([], 12), (["--stop-pct", "5"], 20)):

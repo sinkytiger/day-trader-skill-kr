@@ -441,6 +441,10 @@ class FromDemo(unittest.TestCase):
         old = dict(rw)
         del old["by_block"]
         self.assertNotIn("덩어리 길이를 바꿔 보면", htmlreport.rw_block({"rw": old}))     # by_block 이 없는 예전 lab.json
+        said = "덩어리 평균 길이 4일. 표준오차도 뽑을 때마다 다시 냄)"
+        self.assertIn(said, htmlreport.rw_block({"rw": old}))
+        old["method"] = "Romano-Wolf StepM (studentized, 2005) + adjusted p (2016), stationary bootstrap"      # v0.23.0 까지
+        self.assertIn("덩어리 평균 길이 4일) 같은 날", htmlreport.rw_block({"rw": old}))
         self.assertIn("<td>5% 문턱 t</td>", htmlreport.spa_block({"spa": dict(
             sp, by_block=[dict(r, above_zero=True, crit=1.7) for r in sp["by_block"]])}))
         hc = lab["haircut"]                                          # 깎은 샤프: 글은 lab.json 그대로
