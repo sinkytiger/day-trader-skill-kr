@@ -128,6 +128,11 @@ about any real stock. They are there to show
 what each step checks. The GIF is drawn from this same run by `docs/make_demo_gif.py`, which needs Pillow; the skills
 and the demo do not.
 
+Up to v0.23.0 the Romano-Wolf test kept using the original data's standard error on every redraw. Its first cut-off on
+this data was t = +2.56, and with no edge added some rule still passed in about 9% of the 62-session samples. The
+standard error is now recomputed on each redraw: the cut-off is +3.36, and wrong passes are down to 6.3% (10,080
+samples), still a little over the 5% target. On short data it also misses small real edges a little more often.
+
 The demo also writes `trader-kr-demo/trader-kr/report.html`, and with `--en` an English copy, `report.en.html`: the
 same results as one page of charts. It shows the price band of the replays (hover to see the numbers at
 each time), the R of each trade when the same rule is applied to past sessions and its target share (95% CI against
