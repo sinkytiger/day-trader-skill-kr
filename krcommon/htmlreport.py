@@ -1476,7 +1476,7 @@ def rw_block(lab, variants=None):
         "여러 규칙 동시 검정 (Romano-Wolf): 규칙 %d개 중 평균이 0 보다 크다고 말할 수 있는 것 %d개",
         "Testing the rules together (Romano-Wolf): %d of %d rules can be said to have an average above zero") % (
         (rw["tested"], rw["rejected"]) if _LANG[0] != "en" else (rw["rejected"], rw["tested"])))]
-    # v0.23.0 까지 쓴 lab.json 은 다시 뽑은 쪽에도 원자료의 표준오차를 썼다
+    # v0.22.0 과 v0.23.0 이 쓴 lab.json 은 다시 뽑은 쪽에도 원자료의 표준오차를 썼다
     again = tr(". 표준오차도 뽑을 때마다 다시 냄", "; the standard errors are recomputed on every redraw") if (
         "on each redraw" in (rw.get("method") or "")) else ""
     out.append("<p class='sub'>%s</p>" % esc(tr(
