@@ -92,26 +92,19 @@ EN: Strategy lab: 48 opening-range rules on 2 stocks and 62 sessions. Each round
     on 30 sessions and scores it on the next 10. Out of sample: 24 trades, average R after costs
     -0.295 (95% CI -0.671 to +0.119). Over the whole period, rules with a positive average after
     costs: 0 of 48; significant after the Holm correction: 0. The prices are a seeded random walk,
-    so this is the right answer: nothing is left after costs. Probability of backtest overfitting
-    (CSCV, 3,432 splits): the rule picked on one half ranked at or below the middle on the other
-    half in 28% of them, and lost money there in 100%. Ranking above the middle is not the same as
-    making money. Deflated Sharpe ratio: the best of 48 rules had a Sharpe of -0.207 per session,
-    against +0.265 expected from the best of 48 independent rules with no skill; the chance its true
-    Sharpe is above zero is 0.0%. No track record length would show that at 95% with this Sharpe
-    (minimum track record length). Testing the 48 rules together (Romano-Wolf stepdown, sessions
-    redrawn in blocks 1,000 times): none can be shown to have an average above zero once the number
-    of rules is allowed for. Hansen's test for superior predictive ability (sessions redrawn in
-    blocks 1,000 times): no rule can be shown to beat not trading. Model confidence set (90%, the
-    rules plus not trading): the set holds not trading and 37 rules; the other 11 rules can be shown
-    to be worse than the best. Rerun with average blocks of 2, 4 and 8 sessions (4 above; standard
-    errors recomputed for each length): no rule passes the Romano-Wolf test at any length, no rule
-    can be shown to beat not trading at any length, and not trading stays in the set (38, 38 and 38
-    candidates in it). Sharpe ratio haircut for the 48 rules tried (Harvey and Liu): no rule has a
-    Sharpe ratio above zero, so there is nothing to cut. To see whether the lab would notice a real
-    edge, every rule's average was set to zero and +0.2R a trade was added to one group of rules at
-    a time (240 samples for each length): the Romano-Wolf test found it in 22% (62 sessions) and 85%
-    (250 sessions). With nothing added, some rule still passed in 7% (62 sessions) and 4% (250
-    sessions); the target is at most 5%.
+    so this is the right answer: nothing is left after costs.
+    At a glance (the verdict uses the first two lines; the rest is for reference)
+    Did the picked rules make money later?  cannot say         -0.295R (95% CI -0.671 to +0.119)
+    Is any rule above zero overall?         none               48 rules: 0 above, 0 after Holm
+    How much did costs take?                57% of the gains   -0.311R before, -0.535R after
+    Did one half's pick earn on the other?  half or more lost  lost in 100%, PBO 28%
+    Is the best Sharpe more than luck?      zero or below      chance above 0 is 0.0%, needs 95%
+    Does any rule pass a joint test?        none               largest t -1.94, cut-off +3.36
+    Does any rule beat not trading?         cannot say         p 1.000, needs 5% or less
+    Is not trading ruled out as the best?   no                 37 of 48 rules also still in
+    How much do all the tries cut Sharpe?   nothing to cut     best Sharpe a year is -3.27
+    Would a real +0.2R edge be noticed?     mostly missed      62 sessions 22%, 250 sessions 85%
+    Each test has a chart and a plain explanation in trader-kr/lab.en.html.
 
 EN: Forward test: round 1 of the lab picked ORB15 mid-stop 1R cost-filter from data up to
     2026-09-08. The demo locks that rule the same evening and applies it only to later sessions
@@ -128,36 +121,45 @@ about any real stock. They are there to show
 what each step checks. The GIF is drawn from this same run by `docs/make_demo_gif.py`, which needs Pillow; the skills
 and the demo do not.
 
-In v0.22.0 and v0.23.0 the Romano-Wolf test kept using the original data's standard error on every redraw. Its first
-cut-off on this data was t = +2.56, and with no edge added some rule still passed in 9 to 10% of the 62-session samples.
-The standard error is now recomputed on each redraw: the cut-off is +3.36, and wrong passes are down to 6.3% (10,080
-samples), still a little over the 5% target. The price is that it misses more real edges on short data: at 62 sessions
-it finds +0.3R a trade in 50% of samples, down from 60%.
+**What the lab checks.** The table looks at the result from ten sides, one method a line: walk-forward,
+the Holm correction, costs, the probability of backtest overfitting (Bailey et al. 2017), the deflated Sharpe ratio
+(Bailey and López de Prado 2014), the Romano-Wolf stepdown test (2005), Hansen's test for superior predictive ability (2005),
+the model confidence set (Hansen, Lunde and Nason 2011), the Sharpe ratio haircut (Harvey and Liu 2015), and an edge planted
+on purpose. The lines ask different things, so the lab does not count how many were passed.
 
-The demo also writes `trader-kr-demo/trader-kr/report.html`, and with `--en` an English copy, `report.en.html`: the
-same results as one page of charts. It shows the price band of the replays (hover to see the numbers at
-each time), the R of each trade when the same rule is applied to past sessions and its target share (95% CI against
-break-even; when one 5-minute bar touches both the stop and the target, its 1-minute bars decide which came first), the limit that set the share count, the risk check, the journal and ten lab charts (one dot per rule;
-train against test score for each walk-forward round; where the rule picked on one half of the sessions ranked on the
-other half, the probability of backtest overfitting; each rule's Sharpe against the highest Sharpe expected with no
-skill, the deflated Sharpe ratio; each rule's t value against the first cut-off of the Romano-Wolf stepdown test; each rule's t value against not trading and the clearly-below-zero line of Hansen's SPA test; each candidate's average and the model confidence set; each rule's Sharpe and its Sharpe after the multiple-testing haircut; how often an edge planted on purpose is found, by its size and the number of sessions; score by each setting that makes up a rule). Journal trends
-(cumulative R after costs, rule breaks per week, what the costs took) need many trades, so the demo builds a
-synthetic example journal from the 49 trades the time machine got by applying the same rule to past sessions, with
-six late entries, two ignored stops and one missed flat-by time mixed in on purpose. The price band, past trades,
-limits, journal trades, walk-forward rounds, overfitting ranks, rule Sharpes, rule t values, MCS p values, Sharpe haircuts, planted-edge shares and rule scores also have table views. The lab and the forward test of the
-locked rule are drawn separately to `trader-kr-demo/trader-kr/lab.html` (`lab.en.html` with `--en`).
-Hover a dot or bar, or tab to a chart and use the arrow keys, to see its numbers (on a phone, tap it); if your
-computer is set to dark mode, the charts turn dark too. On a phone the charts stop shrinking at 600px so the text stays
-readable and scroll sideways, with a one-line hint above each chart or table that is wider than the screen.
-Verdict sentences and 95% CIs are copied from the files each skill wrote (so the verdicts stay in Korean); the page
-only adds sums, counts, ratios, means per setting and chart titles from those values. The page
-loads no outside fonts or scripts, so it opens offline. Asking Claude "오늘 장 봐 줘" on live data writes
-`trader-kr/today/report.html` in the same layout, and `python krcommon/htmlreport.py journal --en` draws your own
-journal to `trader-kr/journal.html`. `python krcommon/htmlreport.py lab --en` draws your lab results and locked rules
-(forward tests) to `trader-kr/lab.html`: cumulative R since the lock, trades left before the verdict, and the 95% CI
-the verdict uses. All of these hold your own data, so keep them to yourself. A today page run from saved files is treated as
-market data and carries a do-not-share note, unless every file is marked synthetic (`"source": "synthetic"`). In a Codespace, open the file
-and press Show Preview at the top right of the editor (the Live Preview extension is installed with the Codespace).
+- **"None" gets checked too.** It can mean there is no edge or that the data is too short to see one. With +0.2R a trade
+  planted, the joint test noticed it in 22% of samples at 62 sessions and 85% at 250.
+- **The test itself makes mistakes.** With no edge added, some rule still passes the joint test in 6.3% of 62-session samples
+  (10,080 samples), a little over the 5% target. In v0.22.0 and v0.23.0 it was 9 to 10%, because the test kept using the
+  original data's standard error on every redraw; it is now recomputed each time. The price is that it misses more real
+  edges on short data: at 62 sessions it finds +0.3R a trade in 50% of samples, down from 60%.
+
+The [lab page](https://sinkytiger.github.io/day-trader-skill-kr/en/lab.html) shows a chart for each test.
+
+**The same results as charts.** The demo also writes `trader-kr-demo/trader-kr/report.html`, and the lab and the forward test of
+the locked rule separately to `lab.html`; `--en` adds English copies, `report.en.html` and `lab.en.html`. The pages load no
+outside fonts or scripts, so they open offline.
+
+- **What is on them.** The price band of the replays, the R of each trade when the same rule is applied to past sessions and
+  its target share (95% CI against break-even), the limit that set the share count, the risk check, the journal, and the
+  lab's table with ten charts. Most charts also have a table view.
+- **Reading them.** Hover a dot or bar, or tab to a chart and use the arrow keys, to see its numbers (on a phone, tap it).
+  If your computer is set to dark mode, the charts turn dark too. On a phone, wide charts scroll sideways instead of
+  shrinking until the text is unreadable.
+- **Where the numbers come from.** Verdict sentences and 95% CIs are copied from the files each skill wrote (so the verdicts
+  stay in Korean); the page only adds sums, counts, ratios, means per setting and chart titles. When one 5-minute bar
+  touches both the stop and the target, its 1-minute bars decide which came first.
+- **Example journal.** Journal trends (cumulative R after costs, rule breaks per week, what the costs took) need many trades,
+  so the demo builds a synthetic journal from the 49 trades the time machine got by applying the same rule to past sessions,
+  with six late entries, two ignored stops and one missed flat-by time mixed in on purpose.
+- **Your own data.** Asking Claude "오늘 장 봐 줘" on live data writes `trader-kr/today/report.html` in the same layout.
+  `python krcommon/htmlreport.py journal --en` draws your journal to `trader-kr/journal.html`, and
+  `python krcommon/htmlreport.py lab --en` your lab results and locked rules to `trader-kr/lab.html`. All of these hold your
+  own data, so keep them to yourself. A today page run from saved files is treated as market data and carries a do-not-share
+  note, unless every file is marked synthetic (`"source": "synthetic"`).
+
+In a Codespace, open the file and press Show Preview at the top right of the editor (the Live Preview extension is installed
+with the Codespace).
 
 [![Top of the demo's chart page in English: price band of the replays and which side was hit first (synthetic data)](docs/report.en.png)](https://sinkytiger.github.io/day-trader-skill-kr/en/)
 

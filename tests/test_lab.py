@@ -106,6 +106,10 @@ class Experiment(unittest.TestCase):
         self.assertIn("고른 규칙의 시험 기간 성적", v)
         self.assertNotIn("보정 뒤에도 남는 규칙이 있습니다", v)       # 무작위 걸음에서 남는 규칙이 나오면 안 된다
         self.assertTrue(any("2. 워크포워드" in x for x in lab.report(self.res)))
+        text = lab.report(self.res)                                  # 끝은 한눈에 보기 표, 판정, 주의 순서
+        i = text.index(lab.glance.TITLE[0])
+        self.assertEqual(text[i + 1:-3], lab.glance.lines(self.res))
+        self.assertEqual(text[-3:], ["", lab.verdict(self.res), lab.NOTE])
 
     def test_verdict_counts_only_rules_that_traded(self):
         """거래가 한 번도 없던 규칙은 '양수 0개' 의 분모에 넣지 않고 따로 적는다."""

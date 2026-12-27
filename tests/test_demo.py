@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 from _load import ROOT  # noqa: F401  (sys.path 와 키 환경변수 정리)
-from krcommon import demo
+from krcommon import demo, glance
 
 
 class Demo(unittest.TestCase):
@@ -56,6 +56,13 @@ class Demo(unittest.TestCase):
         self.assertEqual(sum(1 for x in en.splitlines() if x.startswith("EN: ")), 10)
         # 실험실 판정은 한 줄을 README 에서 두 줄로 나눠 적었다
         self.assertIn(" ".join(ko_lab.split()), " ".join(text.split()))
+        # "한눈에 보기" 표의 칸은 지금 데모의 lab.json 에서 나온다
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
+            cells = [[c.strip().replace("\\~", "~") for c in x.split("|")[1:5]] for x in fh if x.startswith("| ")]
+        rows = glance.rows(demo.read(self.dir, "lab.json"))
+        self.assertEqual(len(rows), 10)
+        for r in rows:
+            self.assertIn(["%d" % r["no"], r["q"], r["a"], r["n"]], cells)
 
     def test_english_summaries_follow_each_step(self):
         code, plain = self.run_demo()

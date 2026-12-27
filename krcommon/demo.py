@@ -25,7 +25,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from krcommon import htmlreport, krx, liquidity, synth  # noqa: E402
+from krcommon import glance, htmlreport, krx, liquidity, synth  # noqa: E402
 
 MARK = ".trader-kr-demo"
 FORWARD = "demo"                 # 8단계에서 잠그는 미래 검증 이름 (trader-kr/forward/demo.lock.json)
@@ -187,47 +187,10 @@ def en_wrap(text, width=100):
                          break_on_hyphens=False, break_long_words=False) or ["EN:"]
 
 
-def block_lengths_en(rw, sp, mc):
-    """실험실 6~8번을 덩어리 평균 길이만 바꿔 다시 낸 요약 (lab.json 의 by_block) 한 문장. 세 검정 모두 모든 길이를
-    계산했을 때만 쓴다."""
-    bb = [rw.get("by_block") or [], sp.get("by_block") or [], mc.get("by_block") or []]
-    keys = ("passed", "reject", "no_trade_in")
-    if not all(bb) or any(r.get(k) is None for k, rows in zip(keys, bb) for r in rows):
-        return ""
-    ns = ["%d" % r["block"] for r in bb[0]]
-    lens = ", ".join(ns[:-1]) + " and " + ns[-1]
-    passed = {tuple(sorted(r["passed"])) for r in bb[0]}
-    if len(passed) > 1:
-        a = "the rules that pass the Romano-Wolf test change"
-    elif not bb[0][0]["passed"]:
-        a = "no rule passes the Romano-Wolf test at any length"
-    else:
-        a = "the same rules pass the Romano-Wolf test"
-    rej = {r["reject"] for r in bb[1]}
-    b = ("whether some rule can be shown to beat not trading changes" if len(rej) > 1 else
-         "some rule can be shown to beat not trading at every length" if rej == {True} else
-         "no rule can be shown to beat not trading at any length")
-    ins = {r["no_trade_in"] for r in bb[2]}
-    sizes = ["%d" % r["size"] for r in bb[2]]
-    c = ("whether not trading is in the set changes" if len(ins) > 1 else
-         "not trading stays %s the set (%s candidates in it)" % ("in" if ins == {True} else "out of",
-                                                                  ", ".join(sizes[:-1]) + " and " + sizes[-1]))
-    return (" Rerun with average blocks of %s sessions (%g above; standard errors recomputed for each length): %s, %s, "
-            "and %s." % (lens, round(1 / rw["q"], 2), a, b, c))
-
-
-def planted_en(pl):
-    """심은 우위 잡아내기 (lab.json 의 planted) 한두 문장."""
-    i = next((i for i, e in enumerate(pl.get("edges") or []) if abs(e - 0.2) < 1e-9), None)
-    if i is None or not pl.get("lengths"):
-        return ""
-    n = float(pl["reps"])
-    def share(j):
-        return " and ".join("%.0f%% (%d sessions)" % (100 * x["rows"][j]["rw"] / n, x["sessions"]) for x in pl["lengths"])
-    return (" To see whether the lab would notice a real edge, every rule's average was set to zero and %+.1fR a trade was "
-            "added to one group of rules at a time (%d samples for each length): the Romano-Wolf test found it in %s. With "
-            "nothing added, some rule still passed in %s; the target is at most %.0f%%." % (
-                pl["edges"][i], pl["reps"], share(i), share(0), 100 * pl["level"]))
+def en_glance(folder):
+    """실험실 요약 다음에 붙는 표 (glance.py). 방법마다의 풀이는 lab.en.html 에 그림과 함께 있다."""
+    return (["    " + glance.TITLE[1]] + glance.lines(read(folder, "lab.json"), en=True)
+            + ["    Each test has a chart and a plain explanation in trader-kr/lab.en.html."])
 
 
 def en_summary(folder, key):
@@ -317,52 +280,7 @@ def en_summary(folder, key):
                      "Holm correction: %d." % (pos, L["rules"], sig))
         if pos == 0 and sig == 0:
             text += " The prices are a seeded random walk, so this is the right answer: nothing is left after costs."
-        pb = L.get("pbo") or {}
-        if pb.get("pbo") is not None:
-            text += (" Probability of backtest overfitting (CSCV, %s splits): the rule picked on one half ranked at or "
-                     "below the middle on the other half in %s of them, and lost money there in %s."
-                     % (format(pb["counted"], ","), pct(pb["pbo"], 0), pct(pb["loss_share"], 0)))
-            if pb["loss_share"] >= 0.5:
-                text += " Ranking above the middle is not the same as making money."
-        ds = L.get("dsr") or {}
-        if ds.get("dsr") is not None:
-            text += (" Deflated Sharpe ratio: the best of %d rules had a Sharpe of %+.3f per session, against %+.3f "
-                     "expected from the best of %d independent rules with no skill; the chance its true Sharpe is above zero is %s."
-                     % (ds["rules_with_sharpe"], ds["best_sharpe"], ds["sr0"], ds["rules_with_sharpe"],
-                        pct(ds["dsr"], 1)))
-            if "mintrl_zero" in ds:
-                text += ((" No track record length would show that at 95% with this Sharpe (minimum track record "
-                          "length).") if ds["mintrl_zero"] is None else
-                         (" At today's Sharpe, skewness and kurtosis, showing that at 95%% would take %s sessions "
-                          "(minimum track record length)."
-                          % format(ds["mintrl_zero"], ",")))
-        rw = L.get("rw") or {}
-        if rw.get("rows"):
-            text += (" Testing the %d rules together (Romano-Wolf stepdown, sessions redrawn in blocks %s times): %s can be shown "
-                     "to have an average above zero once the number of rules is allowed for." % (
-                         rw["tested"], format(rw["boot"], ","), "none" if not rw["rejected"] else rw["rejected"]))
-        sp = L.get("spa") or {}
-        if sp.get("rows"):
-            text += (" Hansen's test for superior predictive ability (sessions redrawn in blocks %s times): %s." % (
-                format(sp["boot"], ","), "some rule can be shown to beat not trading at the 5%% level (p %.3f)" % sp["p"]["consistent"] if sp["reject"]
-                else "no rule can be shown to beat not trading"))
-        mc = L.get("mcs") or {}
-        if mc.get("rows"):
-            text += (" Model confidence set (%s, the rules plus not trading): %s." % (pct(1 - mc["level"], 0), (
-                "the set holds not trading and %d rules; the other %d rules can be shown to be worse than the best" % (
-                    mc["rules_in"], mc["tested"] - mc["rules_in"])) if mc["no_trade_in"] else (
-                "the set holds %d rules; not trading and %d rules are out of it, so they can be shown to be worse than "
-                "the best" % (mc["rules_in"], mc["tested"] - mc["rules_in"]))))
-        text += block_lengths_en(rw, sp, mc)
-        hc = L.get("haircut") or {}
-        if hc.get("rows"):
-            b = hc["best"]
-            text += (" Sharpe ratio haircut for the %d rules tried%s (Harvey and Liu): %s." % (hc["tested"], (
-                " (%d rules with no trades left out)" % (hc["rules"] - hc["tested"])) if hc["rules"] > hc["tested"] else "", (
-                "the highest annualized Sharpe ratio, %+.2f, falls to %+.2f under BHY (%.0f%% cut)" % (
-                    b["sharpe_year"], b["hsr_year_bhy"], 100 * b["cut_bhy"])) if b["sharpe"] > 0 else
-                "no rule has a Sharpe ratio above zero, so there is nothing to cut"))
-        return text + planted_en(L.get("planted") or {})
+        return text
     if key == "forward":
         F = read(folder, os.path.join("forward", FORWARD + ".json"))
         rule = htmlreport.rule_text(read(folder, os.path.join("forward", FORWARD + ".lock.json"))["variant"])
@@ -469,7 +387,7 @@ def demo(folder, replays, show, en=False, planted=PLANTED):
 
     def gloss(key):
         if en:
-            for line in en_wrap(en_summary(folder, key)):
+            for line in en_wrap(en_summary(folder, key)) + (en_glance(folder) if key == "lab" else []):
                 show(line)
 
     step(1, "스캐너: 10:15 에 시가 범위를 넘은 종목", "trader-kr-scanner")

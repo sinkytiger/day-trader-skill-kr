@@ -19,6 +19,9 @@ import tempfile
 import unicodedata
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+from krcommon import glance  # noqa: E402
+
 OUT = os.path.join(ROOT, "docs")
 
 # 색: 초록 하나 + 회색 단계
@@ -32,7 +35,8 @@ MONO_FONTS = ["C:/Windows/Fonts/consola.ttf", "/System/Library/Fonts/Menlo.ttc",
 HANGUL_FONTS = [os.path.join(ROOT, "posts", "fonts", "NotoSansKR-Regular.ttf"), "C:/Windows/Fonts/malgun.ttf",
                 "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/System/Library/Fonts/AppleSDGothicNeo.ttc"]
 
-# 장면마다 보일 줄 (정규식, 출력 순서대로). 장면 키: 단계 번호 1~8, 8f (8단계 끝의 미래 검증), today.
+# 장면마다 보일 줄 (정규식, 출력 순서대로). 장면 키: 단계 번호 1~8, 8g (8단계 끝의 한눈에 보기
+# 표, 고르지 않고 통째로), 8f (8단계 끝의 미래 검증), today.
 PICK = {
     1: [r"^\$ ", r"종목이 .* 끝났습니다", r"^  \d\d:\d\d  SYN001"],
     2: [r"^\$ ", r"^신호 ", r"^들어간다면"],
@@ -59,6 +63,7 @@ CAPTIONS = {
     6: ("6/8 위험 점검: PASS 아니면 BLOCK", "6/8 Risk check: PASS or BLOCK"),
     7: ("7/8 거래 일지: 계획을 지켰나", "7/8 Journal: did the trade follow the plan?"),
     8: ("8/8 실험실: 비용을 내고 남는 규칙이 없으면 없다고 말한다", "8/8 Strategy lab: if no rule beats costs, it says so"),
+    "8g": ("8/8 실험실의 끝: 질문마다 한 줄로 답과 근거 숫자", "8/8 The lab ends with one line per question: answer and numbers"),
     "8f": ("8/8 미래 검증: 규칙 하나를 잠그고 그 뒤 거래일에만 적용, 판정 건수도 미리 정함",
            "8/8 Forward test: one rule locked, scored only on later sessions, verdict count fixed in advance"),
     "today": ("한 번에: \"오늘 장 봐 줘\" 한마디. 주문은 내지 않는다",
@@ -141,6 +146,15 @@ def pick(key, body):
         got.append(body[i])
         i += 1
     return got
+
+
+def table(lines, title):
+    """한눈에 보기 표: 제목 줄과 그 뒤 열 줄."""
+    i = next((i for i, x in enumerate(lines) if x.strip() == title), None)
+    rows = lines[i:i + 11] if i is not None else []
+    if len(rows) != 11 or not all(x.strip() for x in rows):
+        raise GifError("8단계 출력에서 한눈에 보기 표 (제목과 열 줄) 를 찾지 못했습니다")
+    return rows
 
 
 def cells(ch):
@@ -261,6 +275,11 @@ def build(text, lang, term, en):
 
     for key in list(range(1, 9)) + ["8f", "today"]:
         head, body, en_lines = steps[key]
+        if key == 8 and en:                   # 영어 요약의 표는 다음 장면에
+            grid = table(en_lines, glance.TITLE[1])
+            en_lines = en_lines[:en_lines.index(grid[0])]
+        elif key == 8:
+            grid = table(body, glance.TITLE[0])
         chosen = pick(key, body)
         cap = CAPTIONS[key][li]
         if key != "8f":                       # 8f 는 8단계 머리줄을 이어 쓴다
@@ -268,6 +287,8 @@ def build(text, lang, term, en):
         shown = [head] + chosen + ([""] + en_lines if en and en_lines else [])
         hold = {8: 4500, "8f": 4500, "today": 6000}.get(key, 2700 if en else 1600)
         add(shown, cap, hold)
+        if key == 8:
+            add([head, ""] + grid, CAPTIONS["8g"][li], 6500)
     return frames, last
 
 

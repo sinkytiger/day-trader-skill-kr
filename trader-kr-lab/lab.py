@@ -104,7 +104,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
-from krcommon import bars as kbars, data, krx, krxdata, toss  # noqa: E402
+from krcommon import bars as kbars, data, glance, krx, krxdata, toss  # noqa: E402
 
 STEP = 300
 SESSION_BARS = 76
@@ -1720,7 +1720,8 @@ def report(res):
         L += [""] + haircut_lines(res["haircut"])
     if "planted" in res:
         L += [""] + planted_lines(res["planted"])
-    L += ["", verdict(res), NOTE]
+    # 표는 끝에 둔다: 터미널에서는 마지막 줄들이 남아 보인다
+    L += ["", glance.TITLE[0]] + glance.lines(res) + ["", verdict(res), NOTE]
     return L
 
 

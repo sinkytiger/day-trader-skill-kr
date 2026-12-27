@@ -37,7 +37,7 @@ import webbrowser
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from krcommon import krx  # noqa: E402
+from krcommon import glance, krx  # noqa: E402
 
 ACC, ACC_BG = "#1F6B4A", "#EAF4EE"
 INK, INK2, INK3, MUTE, LINE, GRID = "#262626", "#595959", "#7F7F7F", "#A6A6A6", "#D9D9D9", "#ECECEC"
@@ -1978,6 +1978,27 @@ def planted_block(lab):
     return "".join(out)
 
 
+def glance_block(lab, linked):
+    """질문 하나에 한 줄로 줄인 표. linked 는 이 쪽에 그림이 있는 항목들: 질문을 누르면 그 그림으로 간다."""
+    en = _LANG[0] == "en"
+    out = []
+    for r in glance.rows(lab, en):
+        q = esc(r["q"])
+        if r["key"] in linked:
+            q = "<a href='#lab-%s'>%s</a>" % (r["key"], q)
+        a = "<span class='badge pass'>%s</span>" % esc(r["a"]) if r["found"] else "<b>%s</b>" % esc(r["a"])
+        out.append("<tr><td>%s<span class='how'>%s</span></td><td>%s</td><td>%s</td></tr>" % (
+            q, esc(glance.METHOD[r["key"]][en]), a, esc(r["n"])))
+    return ("<h3>%s</h3><p class='sub'>%s</p><table class='glance'><thead><tr>%s</tr></thead><tbody>%s</tbody></table>" % (
+        esc(tr("한눈에 보기", "At a glance")),
+        esc(tr("판정 문장은 앞의 두 줄로 만들고 나머지는 참고입니다. 줄마다 묻는 것이 달라 몇 개를 통과했는지는 세지 않습니다. 밑줄 친 "
+               "질문을 누르면 그 그림으로 갑니다.",
+               "The verdict uses the first two lines; the rest is for reference. Each line asks something different, so there is no "
+               "count of tests passed. An underlined question jumps to its chart.")),
+        "".join("<th>%s</th>" % esc(x) for x in (tr("질문", "Question"), tr("이 자료의 답", "Answer on this data"),
+                                                 tr("근거 숫자", "Numbers"))), "".join(out)))
+
+
 def lab_section(lab, head="h3"):
     oos, st = lab.get("oos") or {}, lab.get("settings") or {}
     table_ = lab.get("table") or []
@@ -1997,8 +2018,14 @@ def lab_section(lab, head="h3"):
         % (lab.get("rules"), len(lab.get("symbols") or []), lab.get("sessions"), st.get("train"), st.get("test"),
            len(lab.get("folds") or []))))
     svg = lab_svg(lab)
+    folds = lab.get("folds") or []
+    fsvg = folds_svg(folds, variants)
+    blocks = [(k, f(lab, variants)) for k, f in (("pbo", pbo_block), ("dsr", dsr_block), ("rw", rw_block), ("spa", spa_block),
+                                                 ("mcs", mcs_block), ("haircut", haircut_block),
+                                                 ("planted", lambda x, _: planted_block(x)))]
+    out.append(glance_block(lab, {k for k, b in blocks + [("table", svg), ("oos", fsvg)] if b}))
     if svg:
-        out.append("<div class='chart'>%s</div>" % svg)
+        out.append("<div class='chart' id='lab-table'>%s</div>" % svg)
     else:
         out.append(skipped(tr("거래가 난 규칙이 없어 그림은 뺐습니다.", "No rule traded, so the chart is left out.")))
     if idle:
@@ -2007,12 +2034,10 @@ def lab_section(lab, head="h3"):
                                                   % len(idle)))
     if lab.get("verdict"):
         out.append(quote(as_printed(("실험실이 낸 판정", "The lab's verdict")), lab["verdict"]))
-    folds = lab.get("folds") or []
-    fsvg = folds_svg(folds, variants)
     if fsvg:
         done = [f for f in folds if f.get("rule") and f.get("test_avg_R_net") is not None]
         down = sum(1 for f in done if f["test_avg_R_net"] < f["train_avg_R_net"])
-        out.append("<h3>%s</h3>" % esc(tr("워크포워드 %d번: 확인할 때 성적이 고를 때보다 낮았던 것 %d번",
+        out.append("<h3 id='lab-oos'>%s</h3>" % esc(tr("워크포워드 %d번: 확인할 때 성적이 고를 때보다 낮았던 것 %d번",
                                             "Walk-forward, %d rounds: the test score fell below the train score %d times")
                                          % (len(done), down)))
         out.append("<p class='sub'>%s</p>" % esc(tr(
@@ -2021,13 +2046,7 @@ def lab_section(lab, head="h3"):
             "Each round picks the best rule on the earlier sessions (hollow dot) and applies it only to the next "
             "sessions (filled dot). Rounds with only a few test trades swing a lot.")))
         out.append("<div class='chart'>%s</div>" % fsvg)
-    out.append(pbo_block(lab, variants))
-    out.append(dsr_block(lab, variants))
-    out.append(rw_block(lab, variants))
-    out.append(spa_block(lab, variants))
-    out.append(mcs_block(lab, variants))
-    out.append(haircut_block(lab, variants))
-    out.append(planted_block(lab))
+    out += ["<div id='lab-%s'>%s</div>" % (k, b) for k, b in blocks if b]
     groups = knob_groups(table_)
     ksvg = knobs_svg(groups) if groups else None
     if ksvg:
@@ -2466,6 +2485,15 @@ th { text-align: left; color: var(--acc); background: var(--acc-bg); font-weight
 td { border-top: 1px solid var(--grid); padding: 4px 8px; vertical-align: top; }
 th, td { white-space: nowrap; }
 table.num td { font-variant-numeric: tabular-nums; }
+table.glance { font-size: 13px; margin-bottom: 20px; }
+table.glance th, table.glance td { white-space: normal; padding: 7px 8px; }
+table.glance td { font-variant-numeric: tabular-nums; }
+.how { display: block; font-size: 12px; color: var(--ink3); }
+@media (max-width: 600px) {
+  table.glance thead { display: none; }
+  table.glance tr { display: block; border-top: 1px solid var(--grid); padding: 8px 0; }
+  table.glance td { display: block; border: 0; padding: 1px 0; }
+}
 a { color: var(--acc); }
 .nav { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; margin: 10px 0 0; }
 .nav a { text-decoration: none; border-bottom: 1px solid var(--line); }

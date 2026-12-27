@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 from _load import ROOT, load
-from krcommon import demo, htmlreport, krx
+from krcommon import demo, glance, htmlreport, krx
 
 journal = load("trader-kr-journal", "journal")
 labmod = load("trader-kr-lab", "lab")
@@ -367,6 +367,14 @@ class FromDemo(unittest.TestCase):
         self.assertIn("<a href='../lab.html'>한국어</a>", en)
         self.assertIn(htmlreport.esc(fw["verdict_text"]), ko)
         self.assertIn(htmlreport.esc(lab["verdict"]), ko)
+        for page, lang in ((ko, False), (en, True)):                 # 한눈에 보기: 줄마다 질문·답·숫자, 링크는 이 쪽의 그림으로
+            for r in glance.rows(lab, lang):
+                for k in ("q", "a", "n"):
+                    self.assertIn(htmlreport.esc(r[k]), page)
+            links = re.findall(r"href='#(lab-\w+)'", page)
+            self.assertEqual(len(links), 9)
+            for x in links:
+                self.assertEqual(page.count("id='%s'" % x), 1, x)
         pb = lab["pbo"]                                              # 과최적화 확률: 글은 lab.json 그대로, 막대 10개
         self.assertIn("과최적화 확률 (PBO) %s" % htmlreport.pct(pb["pbo"]), ko)
         self.assertIn(htmlreport.esc(lab["pbo_text"]), ko)
