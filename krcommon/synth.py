@@ -118,3 +118,15 @@ def flat_day(day=PLAN_DAY, price=30000):
         c = price + (TICK if m % 2 else 0)
         out.append(_bar(day, m, price, c, price, c, 60000 if m == 0 else 1000))
     return {"symbol": SYMBOL, "interval": "1m", "source": "synthetic", "bars": out}
+
+
+def rule_returns(rules=12, sessions=250, seed=19):
+    """본인 백테스트 CSV 검정 (trader-kr-lab/csvcheck.py) 의 예시 파일: 우위가 없는 규칙들의 하루 수익률.
+    날마다 공통 몫 0.6 과 규칙마다 따로인 몫 0.8 을 섞은 정규 난수 x 1% 라 참 평균은 모두 0 이고, 규칙끼리 참 상관은 0.36 이다.
+    날짜는 PLAN_DAY 까지의 평일에서 HOLIDAYS 를 뺀 날 (business_days). 한 줄은 [날짜, 값...]."""
+    rng = random.Random(seed)
+    out = [["date"] + ["rule_%02d" % (i + 1) for i in range(rules)]]
+    for d in business_days(PLAN_DAY, sessions):
+        common = rng.gauss(0, 1)
+        out.append([d.isoformat()] + ["%.4f" % (0.01 * (0.6 * common + 0.8 * rng.gauss(0, 1))) for _ in range(rules)])
+    return out

@@ -27,6 +27,27 @@ git clone https://github.com/sinkytiger/day-trader-skill-kr.git && cd day-trader
 있다 (8단계 결과, 오늘 장 한 번에 보기, 실험실·미래 검증 세 쪽). 합성 종목 3개로 만든 화면이고, main 에 커밋이 올라올 때마다 GitHub Actions 가 다시 만든다.
 영어판은 [/en/](https://sinkytiger.github.io/day-trader-skill-kr/en/) 에 있다.
 
+**본인 백테스트 CSV 넣어 보기.** 규칙을 여러 개 시험해 가장 좋은 것을 골랐다면, 그 성적이 운으로도 나올 만한지 본다. 첫 칸은 날짜,
+나머지 칸은 규칙마다 비용을 뺀 하루 수익률인 CSV 한 장이면 된다. 국내 주식이 아니어도 되고, 키가 필요 없고, 스크립트는 네트워크를
+쓰지 않는다.
+
+```bash
+python trader-kr-lab/csvcheck.py 내파일.csv
+```
+
+내파일.csv 자리에 `trader-kr-lab/example-returns.csv` 를 넣으면 참 평균이 모두 0 인 합성 규칙 12개를 시험한다. 가장 좋은 규칙의 연 샤프가
+1.80 인데도 답은 "운과 구별되지 않습니다" 다 (아래는 출력의 일부).
+
+```text
+   규칙          하루 평균   연 샤프     성적 난 날    보정 p
+   rule_05         +0.106%     +1.80            249     0.433
+   Romano-Wolf           12개를 함께 검정해도 통과하는 규칙이 있나  없음                 가장 큰 t +1.75, 문턱 +2.60
+   Harvey-Liu 샤프 깎기  시험 횟수를 감안하면 샤프가 얼마나 깎이나  92% 깎임             연 +1.80 -> +0.15 (홀름)
+판정: 운과 구별되지 않습니다. 남는다고 말할 근거가 없습니다. 우위가 없다는 뜻은 아닙니다. 이 길이로는 연 샤프 3.4 인 우위도 열 번에 두 번쯤 놓치고, 더 작으면 더 자주 놓칩니다.
+```
+
+파일 형식과 선택 사항은 [trader-kr-lab/SKILL.md](trader-kr-lab/SKILL.md) 의 "본인 백테스트 CSV" 에 있다.
+
 **Claude Code 에 설치.**
 
 ```
@@ -152,7 +173,7 @@ git clone https://github.com/sinkytiger/day-trader-skill-kr.git && cd day-trader
 | `/trader-kr-risk` | 위험 점검 | 투자경고·VI·거래정지 종목, 시간 밖 진입, 한도 초과, 비용에 비해 작은 위험을 PASS / BLOCK 으로 가른다 |
 | `/trader-kr-broker` | 주문 실행 | 한국투자증권 모의투자로만 낸다. 사는 주문은 위험 점검 PASS, 채팅의 "네", 도구 승인 카드를 모두 지나야 한다. 체결되면 목표가 지정가를 걸고, watch 가 손절가와 청산 시각을 지킨다 |
 | `/trader-kr-journal` | 거래 일지 | 실제 진입·청산을 적고 늦은 진입, 손절 어김, 청산 시각 어김, 낸 비용을 숫자로 보여 준다. 토스증권에서 산 것은 계좌의 체결 내역을 읽어 적고, 보유 주식이 손절가에서 얼마나 떨어져 있는지 보여 준다 (읽기만) |
-| `/trader-kr-lab` | 전략 검증 실험실 | 48가지 규칙을 앞 120 거래일에서 고르고 뒤 20 거래일에서 확인한다. 우연을 홀름 보정으로 걸러 낸다. 과최적화 확률 (PBO, CSCV) 을 손실 비율과 함께, 여러 번 고른 것을 감안한 샤프 (DSR) 와 최소 기록 길이 (MinTRL), 여러 규칙을 한꺼번에 보는 단계별 검정 (Romano-Wolf), 가장 좋은 규칙이 매매 안 함보다 나은지 보는 검정 (Hansen SPA), 가장 좋은 것과 구별되지 않는 묶음 (MCS), 시험한 수만큼 깎은 샤프 (Haircut) 도 낸다. `--planted` 를 주면 일부러 심은 우위를 알아보는지도 센다. 규칙 하나를 잠그고 그 뒤 거래일에만 적용하는 미래 검증도 한다 |
+| `/trader-kr-lab` | 전략 검증 실험실 | 48가지 규칙을 앞 120 거래일에서 고르고 뒤 20 거래일에서 확인한다. 우연을 홀름 보정으로 걸러 낸다. 과최적화 확률 (PBO, CSCV) 을 손실 비율과 함께, 여러 번 고른 것을 감안한 샤프 (DSR) 와 최소 기록 길이 (MinTRL), 여러 규칙을 한꺼번에 보는 단계별 검정 (Romano-Wolf), 가장 좋은 규칙이 매매 안 함보다 나은지 보는 검정 (Hansen SPA), 가장 좋은 것과 구별되지 않는 묶음 (MCS), 시험한 수만큼 깎은 샤프 (Haircut) 도 낸다. `--planted` 를 주면 일부러 심은 우위를 알아보는지도 센다. 규칙 하나를 잠그고 그 뒤 거래일에만 적용하는 미래 검증도 한다. `csvcheck.py` 는 본인 백테스트 CSV 를 같은 검정에 넣는다 (키 필요 없음) |
 | `/trader-kr-invest` | 장기 투자 실험실 | 모멘텀, 저변동성, 소형, 52주 고가, 추세 타이밍 등 매달 또는 분기마다 종목을 바꾸는 전략 16가지를 2010년부터의 KRX 일별매매정보(상장폐지 종목 포함)로 시험해, 시가총액 상위 300 을 시가총액 비중대로 들고 가는 기준과 비용 뒤 초과수익으로 비교한다. `value.py` 는 저PBR, 저PER, 고배당, 대가 점검표 등 가치 규칙 8가지, F-score·매출총이익/자산 규칙 4가지, 시가총액가중에서 위험 신호(발생액·순발행·적자) 종목을 빼는 규칙 5가지를 그때 접수된 DART 사업보고서와 배당을 넣은 수익률로, 해마다 4월 말에 바꿔 시험한다. `value.py forward` 는 규칙을 지금 잠그고 앞으로의 달만 채점한다. 지금 살 종목은 내지 않는다 |
 | `/trader-kr-masters` | 투자 대가 점검표 | 한 회사의 DART 사업보고서 숫자(2015년~)와 KRX 시가총액으로 그레이엄 8개, 버핏 7개, 린치 6개 기준을 재고 기준마다 숫자와 충족 여부를 보여 준다. 산 이유(논지)를 근거·위험·촉매로 적어 두고 새 사업보고서와 공시로 다시 보는 논지 추적도 한다. `implied.py` 는 지금 시가총액이 깔고 있는 가정을 거꾸로 푼다: PER·PBR·배당수익률의 지난 월말 밴드, 역DCF (앞 10년 잉여현금 성장률), 필요한 ROE. 매수·매도 신호는 내지 않는다 |
 
@@ -452,7 +473,7 @@ trader-kr-timemachine/  SKILL.md, timemachine.py
 trader-kr-budget/       SKILL.md, size.py, config.example.json
 trader-kr-risk/         SKILL.md, check.py
 trader-kr-journal/      SKILL.md, journal.py
-trader-kr-lab/          SKILL.md, lab.py
+trader-kr-lab/          SKILL.md, lab.py, csvcheck.py (본인 백테스트 CSV 를 같은 검정에), example-returns.csv (운만 있는 합성 규칙 12개)
 trader-kr-invest/       SKILL.md, invest.py (장기 전략 대 시장 기준, KRX 일별매매정보 2010년~),
                         value.py (가치 규칙 8 + 4 + 5가지, 그때 접수된 DART 사업보고서, 배당 포함, 연 1회, 전진 시험)
 trader-kr-masters/      SKILL.md, masters.py (그레이엄·버핏·린치 점검표, 논지 추적. DART 재무제표 + KRX 시가총액),

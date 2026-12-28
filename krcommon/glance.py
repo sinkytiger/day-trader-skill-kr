@@ -1,4 +1,4 @@
-"""실험실 결과 (lab.json) 를 질문 하나에 한 줄로 줄인 표. lab.py run 의 끝, 그림 화면, 데모의 영어 요약이 함께 쓴다.
+"""실험실 결과 (lab.json) 를 질문 하나에 한 줄로 줄인 표. lab.py run 의 끝, 그림 화면, 데모의 영어 요약, 본인 CSV 검정 (csvcheck.py) 이 함께 쓴다.
 
 값은 모두 lab.json 에 있는 것을 옮기고 (개수만 센다), 답을 가르는 기준은 각 풀이 (lab.py 의 *_lines) 와 같다.
 판정 문장은 앞의 두 줄 (시험 기간 성적, 전 기간 표) 로 만들고 나머지는 참고다. 몇 개를 통과했는지는 세지 않는다: 줄마다
@@ -148,9 +148,12 @@ def rows(lab, en=False):
 
 def lines(lab, en=False):
     """터미널에 찍을 줄. 한글은 두 칸으로 세어 맞춘다."""
-    rs = rows(lab, en)
+    return table_lines(rows(lab, en), (lambda r: "    ") if en else (lambda r: "%4s " % ("[%d]" % r["no"])))
+
+
+def table_lines(rs, pre):
+    """줄들을 칸을 맞춰 글로. pre(줄) 은 맨 앞에 붙일 글."""
     if not rs:
         return []
     wq, wa = (max(krx.text_width(r[k]) for r in rs) for k in ("q", "a"))
-    pre = (lambda r: "    ") if en else (lambda r: "%4s " % ("[%d]" % r["no"]))
     return [pre(r) + krx.pad(r["q"], wq) + "  " + krx.pad(r["a"], wa) + "  " + r["n"] for r in rs]

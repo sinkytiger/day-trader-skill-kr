@@ -273,6 +273,7 @@ PBO_MIN_BLOCK_SESSIONS = 4
 def pbo_cscv(trades, dates, min_trades=1, max_blocks=PBO_MAX_BLOCKS):
     """과최적화 확률 (PBO, CSCV). trades: 규칙마다 거래 목록 (date, R_net), dates: 오래된 것부터 거래일.
     고르는 기준은 워크포워드와 같다: 반쪽 거래가 min_trades 건 이상인 규칙 중 거래당 비용 뺀 평균 R 이 가장 큰 것.
+    "on" 이 False 인 줄 (csvcheck.py 의 쉰 날) 은 평균에는 들어가고 건수로는 세지 않는다.
     거래일이 너무 적어 조각을 4개 이상 못 만들거나 규칙이 2개 미만이면 None."""
     T, N = len(dates), len(trades)
     S = min(max_blocks, (T // PBO_MIN_BLOCK_SESSIONS) // 2 * 2)
@@ -283,17 +284,19 @@ def pbo_cscv(trades, dates, min_trades=1, max_blocks=PBO_MAX_BLOCKS):
     where = {d: i // rows for i, d in enumerate(used)}
     total = [[0.0] * N for _ in range(S)]
     count = [[0] * N for _ in range(S)]
+    live = [[0] * N for _ in range(S)]
     for n, rs in enumerate(trades):
         for x in rs:
             b = where.get(x["date"])
             if b is not None:
                 total[b][n] += x["R_net"]
                 count[b][n] += 1
+                live[b][n] += x.get("on", True)
     half = S // 2
 
     def avg(blocks, n):
         k = sum(count[b][n] for b in blocks)
-        return (sum(total[b][n] for b in blocks) / k if k else None), k
+        return (sum(total[b][n] for b in blocks) / k if k else None), sum(live[b][n] for b in blocks)
 
     combos = lossy = overfit = no_pick = no_trades = 0
     hist = [0] * 10
@@ -1561,6 +1564,36 @@ def planted_text(pl):
     return out
 
 
+def walk_forward(trades, dates, names, train, test, min_trades):
+    """앞 train 거래일에서 평균 R_net 이 가장 큰 규칙 (min_trades 건 이상, 같으면 앞 규칙) 을 고르고 뒤 test 거래일에만 적용하기를
+    test 만큼 밀며 되풀이한다. (폴드마다 고른 규칙과 성적, 시험 기간 거래만 모은 것).
+    "on" 이 False 인 줄 (csvcheck.py 의 쉰 날) 은 평균에는 들어가고 건수로는 세지 않는다."""
+    folds, oos = [], []
+    i = train
+    while i + 1 <= len(dates):
+        tr_dates, te_dates = set(dates[i - train:i]), set(dates[i:i + test])
+        if not te_dates:
+            break
+        best, best_m = None, None
+        for vi in range(len(trades)):
+            tr = [x for x in trades[vi] if x["date"] in tr_dates]
+            if tr and sum(1 for x in tr if x.get("on", True)) >= min_trades:
+                m = mean([x["R_net"] for x in tr])
+                if best_m is None or m > best_m:
+                    best, best_m = vi, m
+        if best is None:
+            folds.append({"train": [min(tr_dates), max(tr_dates)], "test": [min(te_dates), max(te_dates)], "rule": None,
+                          "train_avg_R_net": None, "test_trades": 0, "test_avg_R_net": None})
+        else:
+            te = [x for x in trades[best] if x["date"] in te_dates]
+            oos.extend(te)
+            folds.append({"train": [min(tr_dates), max(tr_dates)], "test": [min(te_dates), max(te_dates)],
+                          "rule": names[best], "train_avg_R_net": round(best_m, 3), "test_trades": len(te),
+                          "test_avg_R_net": round(mean([x["R_net"] for x in te]), 3) if te else None})
+        i += test
+    return folds, oos
+
+
 def experiment(sessions_by_symbol, grid, cost, train=120, test=20, min_trades=30, seed=19, planted=0, progress=None, workers=1):
     dates = sorted({d for days in sessions_by_symbol.values() for d in days})
     if len(dates) < train + test:
@@ -1587,29 +1620,7 @@ def experiment(sessions_by_symbol, grid, cost, train=120, test=20, min_trades=30
     for row, a in zip(table, adj):
         row["p_holm"] = round(a, 4)
     # 2. 워크포워드
-    folds, oos = [], []
-    i = train
-    while i + 1 <= len(dates):
-        tr_dates, te_dates = set(dates[i - train:i]), set(dates[i:i + test])
-        if not te_dates:
-            break
-        best, best_m = None, None
-        for vi in range(len(grid)):
-            tr = [x["R_net"] for x in trades[vi] if x["date"] in tr_dates]
-            if len(tr) >= min_trades:
-                m = mean(tr)
-                if best_m is None or m > best_m:
-                    best, best_m = vi, m
-        if best is None:
-            folds.append({"train": [min(tr_dates), max(tr_dates)], "test": [min(te_dates), max(te_dates)], "rule": None,
-                          "train_avg_R_net": None, "test_trades": 0, "test_avg_R_net": None})
-        else:
-            te = [x for x in trades[best] if x["date"] in te_dates]
-            oos.extend(te)
-            folds.append({"train": [min(tr_dates), max(tr_dates)], "test": [min(te_dates), max(te_dates)],
-                          "rule": name(grid[best]), "train_avg_R_net": round(best_m, 3), "test_trades": len(te),
-                          "test_avg_R_net": round(mean([x["R_net"] for x in te]), 3) if te else None})
-        i += test
+    folds, oos = walk_forward(trades, dates, [name(v) for v in grid], train, test, min_trades)
     oos_nets = [x["R_net"] for x in oos]
     chosen = [f["train_avg_R_net"] for f in folds if f["train_avg_R_net"] is not None]
     # 3. 비용

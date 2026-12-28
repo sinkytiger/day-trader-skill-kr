@@ -34,6 +34,28 @@ Or try it in the browser with nothing installed: the button opens a GitHub Codes
 (synthetic data): the eight steps, the one-card view, and the lab with a forward test; the English version is at [/en/](https://sinkytiger.github.io/day-trader-skill-kr/en/). GitHub Actions
 rebuilds them on every push to main.
 
+**Check your own backtest.** If you tried several rules and kept the best one, this asks whether luck alone could have produced
+it. One CSV is enough: dates in the first column, then one column of daily returns after costs for each rule. Any market works,
+no keys are needed, and the script does not use the network.
+
+```bash
+python trader-kr-lab/csvcheck.py yourfile.csv --en
+```
+
+Put `trader-kr-lab/example-returns.csv` in place of yourfile.csv to run twelve synthetic rules whose true mean is zero. The best one
+shows a Sharpe ratio of 1.80 a year, and the verdict is still that this cannot be told apart from luck (part of the output):
+
+```text
+   rule         daily mean    Sharpe    active days    Holm p
+   rule_05         +0.106%     +1.80            249     0.433
+   Romano-Wolf            Does any rule pass a joint test?        none                largest t +1.75, cut-off +2.60
+   Harvey-Liu haircut     How much do all the tries cut Sharpe?   92% off             +1.80 to +0.15 a year (Holm)
+Verdict: This cannot be told apart from luck. That is not proof of no edge: even a true Sharpe of 3.4 is missed about 2 times in 10 at this length, and a smaller one more often.
+```
+
+Blank cells count as days off. `--unit pct` reads 1 as 1%, `--equity` reads equity curves instead of returns, `--bench NAME` subtracts
+one column from every rule, and `--tried N` gives the total number of rules you tried, dropped ones included. The file cannot show whether costs are taken out.
+
 **Install in Claude Code.**
 
 ```
@@ -181,7 +203,7 @@ with the Codespace).
 | `/trader-kr-risk` | PASS / BLOCK: exchange warnings, volatility interruptions, halts, entries outside the window, limit breaches, risk too small for the costs |
 | `/trader-kr-broker` | Paper orders on Korea Investment & Securities only. A buy needs a risk-check PASS, a "yes" in chat and a tool approval card. Rests a limit order at the target after the fill; `watch` guards the stop and the flat-by time |
 | `/trader-kr-journal` | Logs real entries and exits and counts late entries, stops not honored, missed flat-by times and costs. Reads fills placed in the Toss app from your own account (read-only) and shows how far holdings are from their stops |
-| `/trader-kr-lab` | Picks among 48 rules on 120 sessions and checks the pick on the next 20, with the Holm correction for luck, and reports the probability of backtest overfitting (PBO, CSCV) next to how often the pick lost, the deflated Sharpe ratio (DSR) and minimum track record length (MinTRL) of the best-looking rule, a Romano-Wolf stepdown test of the rules together, Hansen's test for superior predictive ability (SPA) of whether the best rule beats not trading, the model confidence set (MCS) of candidates that cannot be told apart from the best, and the Harvey-Liu Sharpe ratio haircut for the number of rules tried. With `--planted`, also counts how often it finds an edge planted on purpose. Can lock one rule and score only the sessions after the lock |
+| `/trader-kr-lab` | Picks among 48 rules on 120 sessions and checks the pick on the next 20, with the Holm correction for luck, and reports the probability of backtest overfitting (PBO, CSCV) next to how often the pick lost, the deflated Sharpe ratio (DSR) and minimum track record length (MinTRL) of the best-looking rule, a Romano-Wolf stepdown test of the rules together, Hansen's test for superior predictive ability (SPA) of whether the best rule beats not trading, the model confidence set (MCS) of candidates that cannot be told apart from the best, and the Harvey-Liu Sharpe ratio haircut for the number of rules tried. With `--planted`, also counts how often it finds an edge planted on purpose. Can lock one rule and score only the sessions after the lock. `csvcheck.py` runs the same tests on your own CSV of daily returns, no keys needed |
 | `/trader-kr-invest` | Sixteen strategies rebalanced monthly or quarterly (momentum, low volatility, small caps, 52-week highs, trend timing and more) on survivorship-free KRX daily data since 2010, against a cap-weighted top-300 benchmark after costs. `value.py` tests 17 value, quality and risk-flag rules on DART annual reports as they were filed at the time, dividends included, rebalanced each April; `value.py forward` locks rules now and scores only later months. Never prints what to buy now |
 | `/trader-kr-masters` | Scores one company against 8 Graham, 7 Buffett and 6 Lynch criteria from DART annual reports (2015 on) and KRX market caps, with a thesis tracker. `implied.py` backs out what today's market cap assumes: P/E, P/B and yield bands, a reverse DCF, the required ROE. No buy or sell signals |
 
