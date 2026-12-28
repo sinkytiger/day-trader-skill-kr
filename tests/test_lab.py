@@ -319,6 +319,28 @@ class Overfitting(unittest.TestCase):
         self.assertEqual(pb["rank_hist"][4], 4)              # w = 0.5 는 중간 이하 칸
         self.assertEqual(pb["median_logit"], 0.0)
 
+    def test_ties_are_ties_in_any_unit(self):
+        """0.1 단위 성적을 정수로 정확히 센 답과 같다. 소수의 끝자리 오차가 동점과 0 을 가르면 파이썬 버전마다 답이 다르다."""
+        import itertools
+        import random
+        r, d = random.Random(3), ["%03d" % i for i in range(40)]
+        ints = [[r.randint(-3, 3) for _ in d] for _ in range(5)]
+        part = [[sum(xs[b * 4:b * 4 + 4]) for xs in ints] for b in range(10)]
+        lossy = overfit = tied = combos = 0
+        for c in itertools.combinations(range(10), 5):
+            ins = [sum(part[b][n] for b in c) for n in range(5)]
+            out = [sum(part[b][n] for b in range(10) if b not in c) for n in range(5)]
+            x = out[ins.index(max(ins))]
+            combos += 1
+            lossy += x < 0
+            tied += x == 0 or out.count(x) > 1
+            overfit += 1 + sum(v < x for v in out) + 0.5 * (out.count(x) - 1) <= 3
+        self.assertGreater(tied, 20)
+        for unit in (0.1, 1e-7, 1e9):
+            pb = lab.pbo_cscv([[{"date": a, "R_net": v * unit} for a, v in zip(d, xs)] for xs in ints], d)
+            self.assertEqual((pb["blocks"], pb["counted"]), (10, combos))
+            self.assertEqual((pb["pbo"], pb["loss_share"]), (round(overfit / combos, 4), round(lossy / combos, 4)), unit)
+
     def test_min_trades_and_skips(self):
         d = self.days(16)
         trades = self.rules(d, lambda i: 1.0, lambda i: 0.0)
