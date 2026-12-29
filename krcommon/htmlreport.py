@@ -10,11 +10,13 @@
     python krcommon/htmlreport.py lab             # 실험실 결과와 잠근 규칙(미래 검증)을 trader-kr/lab.html 로
     python krcommon/htmlreport.py files ... --en  # 영어로 (today, files, journal, lab 모두. 판정 문장은 파일 그대로 한국어)
     python krcommon/htmlreport.py site --demo trader-kr-demo --out _site --repo https://github.com/OWNER/REPO
-                                                  # 데모 폴더로 공개용 쪽 (index.html, today.html, lab.html, en/ 의 영어판 셋)
+                                                  # 데모 폴더로 공개용 쪽 (index.html, today.html, lab.html, csv.html, en/ 의 영어판 넷).
+                                                  # --base 공개주소 를 더하면 사이트맵, 대표 주소, 링크 미리보기도
 
 숫자는 각 스킬이 남긴 JSON 에서만 읽는다. 판정 문장과 95% 구간은 그 파일 값을 그대로 쓰고,
 화면은 그 값으로 합계·건수·비율·선택별 평균과 그림 제목만 만든다.
-표준 라이브러리만 쓰고 네트워크를 쓰지 않는다 (외부 글꼴·스크립트·이미지 없음). 그림은 SVG 이고,
+표준 라이브러리만 쓰고 네트워크를 쓰지 않는다 (외부 글꼴·스크립트·이미지 없음. 공개용 csv.html 만 예외로, 방문자가 검정을 누르면
+파이썬 실행 도구를 받는다: csvpage.py). 그림은 SVG 이고,
 그림 묶음마다 바탕 숫자를 표로도 볼 수 있다. 파일 하나를 못 읽으면 그 부분만 빼고, 뺐다고 화면에 적는다.
 점·막대에 마우스를 올리거나 그림을 골라(Tab) 화살표 키를 누르면 숫자 상자가 뜬다 (휴대폰은 누르면). 컴퓨터가 어두운
 화면이면 그림도 어둡게. 휴대폰에서는 그림을 600px 아래로 줄이지 않고 옆으로 밀게 하고, 화면보다 넓은 그림·표 위에만 안내 줄을 붙인다.
@@ -1389,9 +1391,10 @@ def dsr_block(lab, variants=None):
     return "".join(out)
 
 
-def rw_svg(rw, variants=None):
+def rw_svg(rw, variants=None, tip=None, axis_note=None):
     """여러 규칙 동시 검정 (Romano-Wolf): 규칙마다 t 값 (회색 점, 통과한 규칙은 초록 점), 첫 단계 문턱 (초록 선),
-    0 (점선). 점에 마우스를 올리면 규칙, t 값, 조정 p."""
+    0 (점선). 점에 마우스를 올리면 규칙, t 값, 조정 p. tip(줄) 과 axis_note 는 거래 대신 수익률을 넣은 쪽 (webcheck.py) 이
+    숫자 상자와 축 글을 바꿀 때 준다."""
     rows = rw.get("rows") or []
     if not rows or rw.get("d1") is None:
         return None
@@ -1429,7 +1432,7 @@ def rw_svg(rw, variants=None):
     for i, r in enumerate(rows):
         s.append("<circle cx='%.1f' cy='%.1f' r='%s' fill='%s' stroke='#fff' stroke-width='1.5'><title>%s</title></circle>"
                  % (X(r["t"]), yb - levels[i] * step, "6" if r.get("reject") else "4.5", ACC if r.get("reject") else INK3,
-                    esc(tr("%s: t %+.2f, 조정 p %.3f (거래 %d건)", "%s: t %+.2f, adjusted p %.3f (%d trades)") % (
+                    esc(tip(r) if tip else tr("%s: t %+.2f, 조정 p %.3f (거래 %d건)", "%s: t %+.2f, adjusted p %.3f (%d trades)") % (
                         rule_name(r["rule"], variants), r["t"], r["p_adj"], r.get("trades") or 0))))
     top = rows[0]
     xt = X(top["t"])
@@ -1437,8 +1440,8 @@ def rw_svg(rw, variants=None):
     s.append(halo(t(xt + (-10 if left_side else 10), yb + 26, tr("t 가 가장 큰 규칙 %+.2f", "largest t %+.2f") % top["t"],
                     12, INK, "end" if left_side else "start", 700)))
     s.append("<line x1='%d' x2='%d' y1='%d' y2='%d' stroke='%s'/>" % (L, L + pw, axis, axis, LINE))
-    s.append(t(L + pw, axis + 34, tr("t = 거래일별 평균 / 표준오차 (자기상관 포함) →",
-                                     "t = mean per session / standard error (with autocorrelation) →"), 11, INK3, "end"))
+    s.append(t(L + pw, axis + 34, axis_note or tr("t = 거래일별 평균 / 표준오차 (자기상관 포함) →",
+                                                  "t = mean per session / standard error (with autocorrelation) →"), 11, INK3, "end"))
     s.append("</svg>")
     return "".join(s)
 
@@ -2558,7 +2561,7 @@ JS = """
   });
   // 점·막대의 숫자 상자. <title> 을 data-tip 으로 옮기고 (스크립트가 없으면 브라우저 기본 상자가 남는다),
   // 마우스가 가까운 표시에 오면 상자를 띄운다. 그림을 골라(Tab) 화살표 키로 하나씩 옮겨 다닌다.
-  document.querySelectorAll('.chart svg').forEach(function (svg) {
+  function tips(root) { root.querySelectorAll('.chart svg').forEach(function (svg) {
     if (svg.hasAttribute('data-fan')) return;
     var marks = [];
     Array.prototype.forEach.call(svg.querySelectorAll('title'), function (ti) {
@@ -2640,7 +2643,8 @@ JS = """
       show(order[pos]);
       e.preventDefault();
     });
-  });
+  }); }
+  tips(document);
   // 화면보다 넓은 그림·표 (휴대폰) 위에만 안내 줄. 접힌 표는 펼칠 때, 화면을 돌리면 다시 잰다.
   function swipeHints() {
     var text = window.innerWidth < 648 ? '__SWIPE__' : '__SCROLL__';
@@ -2662,6 +2666,8 @@ JS = """
   swipeHints();
   window.addEventListener('resize', swipeHints);
   document.addEventListener('toggle', swipeHints, true);
+  // csv.html 이 결과를 새로 그려 넣었을 때
+  document.addEventListener('kr-new', function (e) { tips(e.target); swipeHints(); });
 })();
 """
 
@@ -2892,31 +2898,101 @@ def demo_only(folder):
     return summary
 
 
-def site(folder, out_dir, repo=None):
-    """데모 폴더로 공개용 쪽 여섯을 쓴다: index.html (8단계 결과), today.html (오늘 장 한 번에 보기),
-    lab.html (실험실과 미래 검증), en/ 아래 같은 쪽의 영어판 셋."""
-    summary = demo_only(folder)
-    ko = [("데모 8단계 결과", "index.html"), ("오늘 장 한 번에 보기", "today.html"),
-          ("실험실·미래 검증", "lab.html")] + ([("저장소", repo)] if repo else [])
-    en = [("Demo: the 8 steps", "index.html"), ("Today in one view", "today.html"),
-          ("Lab and forward tests", "lab.html")] + ([("Repository", repo)] if repo else [])
+# 공개용 쪽마다 (파일, 한국어 (이름, 제목, 설명), 영어 (이름, 제목, 설명)). 제목과 설명은 검색 결과와 링크 미리보기에 나온다
+SITE_PAGES = (
+    ("index.html",
+     ("데모 8단계 결과", "국내 주식 단타 한 건을 사기 전에 숫자로 따져 보기: 8단계 데모",
+      "손절과 목표를 먼저 정하고 10,000번 재생, 수량 계산, 거래소 경고와 한도 점검까지 거치는 무료 공개 도구의 데모 화면입니다. 합성 자료로 만들었습니다."),
+     ("Demo: the 8 steps", "Check one Korean stock day trade before you buy: the 8-step demo",
+      "Demo of a free, open-source toolkit: stop and target first, 10,000 replays, position size from your maximum loss, and a PASS/BLOCK "
+      "risk check. Made from synthetic data.")),
+    ("today.html",
+     ("오늘 장 한 번에 보기", "오늘 장 후보를 한 화면에서: 신호, 수량, 위험 점검 (데모)",
+      "오늘 장의 후보마다 신호, 손절과 목표, 수량, 위험 점검 결과를 한 화면에 모은 데모입니다. 합성 자료로 만들었습니다."),
+     ("Today in one view", "Today's candidates in one view: signal, size, risk check (demo)",
+      "Demo page that puts each candidate's signal, stop, target, share count and risk check on one screen. Made from synthetic data.")),
+    ("lab.html",
+     ("실험실·미래 검증", "단타 규칙 48개, 운을 빼면 남는 것이 있나: 전략 실험실 (데모)",
+      "시가 범위 돌파 규칙 48개를 워크포워드, PBO, Deflated Sharpe, Romano-Wolf, SPA, MCS 로 검정한 그림 화면입니다. 합성 자료로 만들었습니다."),
+     ("Lab and forward tests", "48 day-trading rules: is anything left after luck? (strategy lab demo)",
+      "Charts for walk-forward, PBO, deflated Sharpe ratio, Romano-Wolf, SPA and model confidence set tests on 48 opening-range breakout "
+      "rules. Made from synthetic data.")),
+    ("csv.html",
+     ("내 CSV 검정하기", "내 백테스트가 운인지 CSV 한 장으로 확인하기 (무료, 설치 없음)",
+      "규칙별 하루 수익률 CSV 를 고르면 시험한 규칙 수까지 감안해 운만으로도 나올 성적인지 브라우저 안에서 계산합니다. 파일은 기기 밖으로 나가지 않습니다. "
+      "PBO, Deflated Sharpe, Romano-Wolf 포함."),
+     ("Test your CSV", "Was my backtest just luck? Check it with one CSV (free, no install)",
+      "Pick a CSV of daily returns per rule and see whether luck alone could have produced the results, given how many rules you tried. "
+      "Includes PBO, deflated Sharpe ratio and Romano-Wolf. Runs in your browser: the file never leaves your device.")))
+SOCIAL = "social-preview.png"                    # docs/ 의 1280x640 그림. 링크 미리보기에 쓴다
 
-    def here(nav, i, other):
-        return [(label, None if k == i else href) for k, (label, href) in enumerate(nav)] + [other]
-    out = [
-        write(os.path.join(out_dir, "index.html"),
-              demo_page(folder, here(ko, 0, ("English", "en/index.html")), SITE_INTRO)),
-        write(os.path.join(out_dir, "today.html"),
-              today_page(summary, None, folder, True, here(ko, 1, ("English", "en/today.html")), SITE_INTRO)),
-        write(os.path.join(out_dir, "lab.html"),
-              demo_lab_page(folder, here(ko, 2, ("English", "en/lab.html")), SITE_INTRO))]
-    with lang("en"):
-        out.append(write(os.path.join(out_dir, "en", "index.html"),
-                         demo_page(folder, here(en, 0, ("한국어", "../index.html")), SITE_INTRO_EN)))
-        out.append(write(os.path.join(out_dir, "en", "today.html"),
-                         today_page(summary, None, folder, True, here(en, 1, ("한국어", "../today.html")), SITE_INTRO_EN)))
-        out.append(write(os.path.join(out_dir, "en", "lab.html"),
-                         demo_lab_page(folder, here(en, 2, ("한국어", "../lab.html")), SITE_INTRO_EN)))
+
+def page_url(base, code, name):
+    """공개 주소. index.html 은 폴더 주소로 (같은 쪽이 두 주소로 잡히지 않게)."""
+    return base + ("en/" if code == "en" else "") + ("" if name == "index.html" else name)
+
+
+def with_meta(text, code, name, title, desc, base=None):
+    """쪽의 제목을 바꾸고 검색 설명을 넣는다. base (공개 주소) 를 알면 대표 주소, 다른 언어 주소, 링크 미리보기도 넣는다."""
+    head = ["<title>%s</title>" % esc(title), "<meta name='description' content='%s'>" % esc(desc)]
+    if base:
+        head.append("<link rel='canonical' href='%s'>" % esc(page_url(base, code, name)))
+        head += ["<link rel='alternate' hreflang='%s' href='%s'>" % (h, esc(page_url(base, c, name))) for h, c in (
+            ("ko", "ko"), ("en", "en"), ("x-default", "ko"))]
+        head += ["<meta property='og:%s' content='%s'>" % (k, esc(v)) for k, v in (
+            ("type", "website"), ("site_name", "day-trader-skill-kr"), ("title", title), ("description", desc),
+            ("url", page_url(base, code, name)), ("locale", "en_US" if code == "en" else "ko_KR"), ("image", base + SOCIAL))]
+        head.append("<meta name='twitter:card' content='summary_large_image'>")
+    out, n = re.subn(r"<title>.*?</title>", lambda m: "".join(head), text, count=1, flags=re.S)
+    if n != 1:
+        raise ReportError("%s 에 제목이 없습니다" % name)
+    return out
+
+
+def sitemap(base):
+    """검색 엔진에 낼 쪽 목록 (다른 언어의 같은 쪽도 함께)."""
+    rows = []
+    for name, _, _ in SITE_PAGES:
+        links = "".join("<xhtml:link rel='alternate' hreflang='%s' href='%s'/>" % (c, esc(page_url(base, c, name))) for c in ("ko", "en"))
+        rows += ["<url><loc>%s</loc>%s</url>" % (esc(page_url(base, c, name)), links) for c in ("ko", "en")]
+    return ("<?xml version='1.0' encoding='UTF-8'?>\n<urlset xmlns='http://www.sitemaps.org/schemas/sitemap/0.9' "
+            "xmlns:xhtml='http://www.w3.org/1999/xhtml'>\n%s\n</urlset>\n" % "\n".join(rows))
+
+
+def site(folder, out_dir, repo=None, base=None):
+    """데모 폴더로 공개용 쪽 여덟을 쓴다: index.html (8단계 결과), today.html (오늘 장 한 번에 보기), lab.html (실험실과 미래 검증),
+    csv.html (본인 CSV 를 브라우저 안에서 검정, csvpage.py), en/ 아래 같은 쪽의 영어판 넷. csv.html 이 받아 쓰는 묶음과 예시 파일도 쓴다.
+    base 는 공개 주소: 주면 사이트맵과 쪽마다 대표 주소, 링크 미리보기도 넣는다."""
+    from krcommon import csvpage      # csvpage 가 이 파일을 불러 쓰므로 여기서 부른다
+    summary = demo_only(folder)
+    if base:
+        if not re.match(r"https?://[^\s'\"<>]+$", base):
+            raise ReportError("--base 는 https:// 로 시작하는 공개 주소입니다: %s" % base)
+        base = base.rstrip("/") + "/"
+    files = [(csvpage.BUNDLE_OUT, csvpage.bundle()[0]), (csvpage.EXAMPLE_OUT, csvpage.read(csvpage.EXAMPLE))]
+    if base:
+        files.append(("sitemap.xml", sitemap(base)))
+    for k, code in enumerate(("ko", "en"), 1):
+        en = code == "en"
+        intro = SITE_INTRO_EN if en else SITE_INTRO
+        for i, spec in enumerate(SITE_PAGES):
+            name = spec[0]
+            nav = [(p[k][0], None if i == j else p[0]) for j, p in enumerate(SITE_PAGES)]
+            nav += [(("Repository" if en else "저장소"), repo)] if repo else []
+            nav.append(("한국어", "../" + name) if en else ("English", "en/" + name))
+            with lang(code):
+                text = (demo_page(folder, nav, intro) if name == "index.html" else
+                        today_page(summary, None, folder, True, nav, intro) if name == "today.html" else
+                        demo_lab_page(folder, nav, intro) if name == "lab.html" else
+                        csvpage.build(code, nav, repo, "../" if en else ""))
+            files.append((("en/" if en else "") + name, with_meta(text, code, name, spec[k][1], spec[k][2], base)))
+    out = [write(os.path.join(out_dir, *p.split("/")), text) for p, text in files]
+    if base:
+        with open(os.path.join(ROOT, "docs", SOCIAL), "rb") as fh:
+            image = fh.read()
+        with open(os.path.join(out_dir, SOCIAL), "wb") as fh:
+            fh.write(image)
+        out.append(os.path.join(out_dir, SOCIAL))
     return out
 
 
@@ -2963,15 +3039,16 @@ def main(argv=None):
     lb.add_argument("--open", action="store_true")
     for p in (td, fl, jn, lb):
         p.add_argument("--en", action="store_true", help="영어로 (파일에서 옮긴 판정 문장은 한국어 그대로)")
-    st = sub.add_parser("site", help="데모 폴더로 공개용 쪽 여섯 (합성 자료만, 한국어와 영어)")
+    st = sub.add_parser("site", help="데모 폴더로 공개용 쪽 여덟 (합성 자료와 CSV 검정, 한국어와 영어)")
     st.add_argument("--demo", default="trader-kr-demo", help="demo.py 가 만든 폴더")
     st.add_argument("--out", default="_site")
     st.add_argument("--repo", help="머리 줄에 붙일 저장소 주소")
+    st.add_argument("--base", help="공개 주소 (예: https://OWNER.github.io/REPO/). 사이트맵, 대표 주소, 링크 미리보기에 쓴다")
     ap.add_argument("--open", action="store_true", dest="open_top", help="만든 뒤 브라우저로 연다")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "site":
-            for p in site(a.demo, a.out, a.repo):
+            for p in site(a.demo, a.out, a.repo, a.base):
                 print("공개용 쪽을 %s 에 썼습니다." % p)
             return 0
         with lang("en" if getattr(a, "en", False) else "ko"):

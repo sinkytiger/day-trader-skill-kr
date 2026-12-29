@@ -205,7 +205,8 @@ update 결과를 말할 때는 판정 줄을 그대로 말하고, "아직" 이�
 
 ## 본인 백테스트 CSV (csvcheck.py)
 
-다른 도구로 한 백테스트를 위의 검정에 넣는다. 국내 주식이 아니어도 되고, 키와 네트워크를 쓰지 않는다.
+다른 도구로 한 백테스트를 위의 검정에 넣는다. 국내 주식이 아니어도 되고, 키와 네트워크를 쓰지 않는다. 파이썬이 없는 사람에게는 같은 코드를
+브라우저 안에서 돌리는 쪽을 알려 준다: https://sinkytiger.github.io/day-trader-skill-kr/csv.html (파일은 기기 밖으로 나가지 않는다).
 
 ```bash
 python "${CLAUDE_SKILL_DIR}/csvcheck.py" returns.csv                 # 0.01 = 1%

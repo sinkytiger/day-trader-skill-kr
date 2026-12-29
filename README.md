@@ -24,12 +24,15 @@ git clone https://github.com/sinkytiger/day-trader-skill-kr.git && cd day-trader
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/sinkytiger/day-trader-skill-kr?quickstart=1)
 
 **설치 없이 결과 화면만 보기.** 데모가 만든 그림 화면을 [sinkytiger.github.io/day-trader-skill-kr](https://sinkytiger.github.io/day-trader-skill-kr/) 에서 바로 볼 수
-있다 (8단계 결과, 오늘 장 한 번에 보기, 실험실·미래 검증 세 쪽). 합성 종목 3개로 만든 화면이고, main 에 커밋이 올라올 때마다 GitHub Actions 가 다시 만든다.
+있다 (8단계 결과, 오늘 장 한 번에 보기, 실험실·미래 검증 세 쪽과 아래의 CSV 검정). 합성 종목 3개로 만든 화면이고, main 에 커밋이 올라올 때마다 GitHub Actions 가 다시 만든다.
 영어판은 [/en/](https://sinkytiger.github.io/day-trader-skill-kr/en/) 에 있다.
 
 **본인 백테스트 CSV 넣어 보기.** 규칙을 여러 개 시험해 가장 좋은 것을 골랐다면, 그 성적이 운으로도 나올 만한지 본다. 첫 칸은 날짜,
 나머지 칸은 규칙마다 비용을 뺀 하루 수익률인 CSV 한 장이면 된다. 국내 주식이 아니어도 되고, 키가 필요 없고, 스크립트는 네트워크를
 쓰지 않는다.
+
+설치 없이 하려면 **[내 CSV 검정하기](https://sinkytiger.github.io/day-trader-skill-kr/csv.html)** 에서 파일을 고른다. 같은 파이썬 코드가 브라우저 안에서 돌고, 파일은
+기기 밖으로 나가지 않는다 (처음 돌릴 때 파이썬 실행 도구 Pyodide 를 cdn.jsdelivr.net 에서 6MB쯤 받는다). 명령으로 하려면:
 
 ```bash
 python trader-kr-lab/csvcheck.py 내파일.csv
@@ -486,11 +489,12 @@ krcommon/               krx.py (시장 규칙), toss.py (토스증권 시세), t
                         dart.py (그날 공시), dartdoc.py (공시 원문, 개인 정보 가림), watch.py (관심 종목과 기간), financials.py (DART 사업보고서 재무제표, 시가총액), krxdata.py (KRX 공식 일봉), kis.py (한국투자증권 모의투자), keys.py (키 등록), liquidity.py (호가창),
                         doctor.py (연결 점검), demo.py (키 없이 8단계), synth.py (합성 1분봉),
                         htmlreport.py (결과 그림 화면: report.html, report.en.html, 일지 journal.html, 실험실 lab.html),
-                        glance.py (실험실 결과를 질문마다 한 줄로 줄인 표)
+                        glance.py (실험실 결과를 질문마다 한 줄로 줄인 표),
+                        csvpage.py, webcheck.py (공개용 CSV 검정 쪽: csvcheck.py 를 브라우저 안에서 돌림)
 tests/                  unittest, 가짜 토스증권 서버
 docs/                   demo.ko.gif, demo.en.gif, today-card.*.png (데모 출력 그림), make_demo_gif.py (그림 만들기, Pillow 필요),
-                        report.ko.png, report.en.png (데모 그림 화면)
-.github/workflows/      tests.yml (시험과 데모, 키 없음), pages.yml (데모 그림 화면을 GitHub Pages 에, 합성 자료만)
+                        report.ko.png, report.en.png (데모 그림 화면), social-preview.png (링크 미리보기)
+.github/workflows/      tests.yml (시험과 데모, 키 없음), pages.yml (데모 그림 화면과 CSV 검정 쪽을 GitHub Pages 에, 합성 자료만)
 THIRD_PARTY_NOTICES.md  다른 저장소에서 옮기거나 참고한 것 (원본, 라이선스, 바꾼 것)
 LICENSES/               Apache-2.0.txt (논지 추적이 옮긴 원본의 라이선스 전문)
 ```

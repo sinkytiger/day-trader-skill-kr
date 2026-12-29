@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 import unittest
+from xml.etree import ElementTree
 
 from _load import ROOT, load
 from krcommon import demo, glance, htmlreport, krx
@@ -309,7 +310,8 @@ class FromDemo(unittest.TestCase):
         out = os.path.join(self.tmp, "_site")
         paths = htmlreport.site(self.dir, out, "https://github.com/OWNER/REPO")
         self.assertEqual(sorted(os.path.relpath(p, out).replace(os.sep, "/") for p in paths),
-                         ["en/index.html", "en/lab.html", "en/today.html", "index.html", "lab.html", "today.html"])
+                         ["csv.html", "csvcheck-py.json", "en/csv.html", "en/index.html", "en/lab.html", "en/today.html",
+                          "example-returns.csv", "index.html", "lab.html", "today.html"])
         with open(os.path.join(out, "index.html"), encoding="utf-8") as fh:
             index = fh.read()
         with open(os.path.join(out, "today.html"), encoding="utf-8") as fh:
@@ -348,6 +350,37 @@ class FromDemo(unittest.TestCase):
             self.assertIn("<a href='https://github.com/OWNER/REPO'>Repository</a>", page)
             self.assertEqual(re.findall(r"https?://[^'\"<\s]+", page), ["https://github.com/OWNER/REPO"])
             self.assertEqual(korean_left(page, self.copied_korean(*files)), [], name)
+
+    def test_site_with_an_address_has_a_sitemap_and_descriptions(self):
+        out = os.path.join(self.tmp, "_site_base")
+        base = "https://owner.github.io/repo/"
+        htmlreport.site(self.dir, out, "https://github.com/OWNER/REPO", base.rstrip("/"))
+        with open(os.path.join(out, "sitemap.xml"), encoding="utf-8") as fh:
+            root = ElementTree.fromstring(fh.read().encode("utf-8"))
+        locs = [e.text for e in root.iter("{http://www.sitemaps.org/schemas/sitemap/0.9}loc")]
+        self.assertEqual(len(locs), 8)
+        self.assertEqual(len(set(locs)), 8)
+        titles, descs = set(), set()
+        for loc in locs:
+            self.assertTrue(loc.startswith(base), loc)
+            path = loc[len(base):]
+            with open(os.path.join(out, *(path + "index.html" if path in ("", "en/") else path).split("/")), encoding="utf-8") as fh:
+                page = fh.read()
+            self.assertEqual(re.findall(r"<link rel='canonical' href='([^']+)'>", page), [loc])
+            others = dict(re.findall(r"hreflang='([\w-]+)' href='([^']+)'", page))
+            self.assertEqual(set(others), {"ko", "en", "x-default"})
+            self.assertEqual(others["en" if path.startswith("en/") else "ko"], loc)
+            self.assertLessEqual(set(others.values()), set(locs))
+            self.assertIn("<meta property='og:image' content='%ssocial-preview.png'>" % base, page)
+            self.assertEqual(page.split("<style>")[0].count("<title>"), 1)
+            titles.add(re.search(r"<title>(.*?)</title>", page).group(1))
+            descs.add(re.search(r"<meta name='description' content='(.*?)'>", page).group(1))
+        self.assertEqual((len(titles), len(descs)), (8, 8))
+        with open(os.path.join(out, "social-preview.png"), "rb") as fh:
+            self.assertEqual(fh.read(8), b"\x89PNG\r\n\x1a\n")
+        for bad in ("owner.github.io/repo", "javascript:alert(1)", "https://x/'><script>"):
+            with self.assertRaises(htmlreport.ReportError, msg=bad):
+                htmlreport.site(self.dir, os.path.join(self.tmp, "_bad"), None, bad)
 
     def test_site_lab_page_shows_the_locked_demo_rule(self):
         out = os.path.join(self.tmp, "_site_lab")
@@ -547,6 +580,7 @@ class FromDemo(unittest.TestCase):
         self.assertIn("krcommon/demo.py --dir site-demo", wf)
         self.assertIn("htmlreport.py site --demo site-demo --out _site", wf)
         self.assertIn("path: _site", wf)
+        self.assertLess(wf.index("id: pages"), wf.index("steps.pages.outputs.base_url"))     # 공개 주소는 앞 단계가 알려 준다
         self.assertNotRegex(wf, r"trader-kr/")       # 내 매매 폴더는 읽지 않는다
         for name in ("README.md", "README.en.md"):
             with open(os.path.join(ROOT, name), encoding="utf-8") as fh:

@@ -309,7 +309,8 @@ def seconds_guess(S, T, workers):
     return S * T * lab.RW_BOOT * 1.0e-6 * math.ceil(3.0 / workers)
 
 
-def check(doc, year=None, tried=None, workers=1):
+def check(doc, year=None, tried=None, workers=1, run=None):
+    """검정하고 결과를 dict 로. run 은 오래 걸리는 검정 목록을 받아 답 목록을 주는 함수 (없으면 run_tasks. 브라우저판이 나눠 돌릴 때 쓴다)."""
     dates, T, files = doc["dates"], len(doc["dates"]), len(doc["names"])
     if tried is not None and tried < files:
         raise CheckError("--tried 는 파일에 든 규칙 수 (%d) 이상입니다. 파일에 든 것까지 모두 센 수를 적어 주세요" % files,
@@ -333,8 +334,8 @@ def check(doc, year=None, tried=None, workers=1):
 
     jobs = [("romano_wolf", (act, dates, names, SEED), {"q": 1.0 / n}) for n in lab.BLOCK_LENGTHS]
     if M > 1:
-        jobs += [("spa", (act, dates, names, SEED), {}), ("mcs", (act, dates, names, SEED), {})]
-    out = run_tasks(jobs, workers)
+        jobs += [("spa", (act, dates, names, SEED), {}), ("mcs", (act, dates, names, SEED), {}), ("pbo_cscv", (full, dates, MIN_ACTIVE), {})]
+    out = run(jobs) if run else run_tasks(jobs, workers)
     rw = res["rw"] = out[lab.BLOCK_LENGTHS.index(int(round(1 / lab.BLOCK_Q)))]
     rw["by_block"] = [lab.rw_brief(r, n) for r, n in zip(out[:3], lab.BLOCK_LENGTHS)]
     cut = rw["d1"]                                 # 성적이 짧은 기간에 몰린 규칙이 있으면 다시 뽑기 문턱을 못 낸다 (None)
@@ -346,7 +347,7 @@ def check(doc, year=None, tried=None, workers=1):
     res["passed"] = len(res["passed_rules"])
 
     if M > 1:
-        res["spa"], res["mcs"] = out[3:]
+        res["spa"], res["mcs"], pbo = out[3:]
         train, test = T // 2, max(5, T // 10)
         folds, oos = lab.walk_forward(full, dates, names, train, test, MIN_ACTIVE)
         xs = [x["R_net"] for x in oos]
@@ -354,7 +355,7 @@ def check(doc, year=None, tried=None, workers=1):
         res["folds"], res["settings"] = folds, {"train": train, "test": test, "min_active": MIN_ACTIVE}
         res["oos"] = {"trades": len(xs), "avg_R_net": sig(sum(xs) / len(xs)) if xs else None,
                       "ci": [sig(v) for v in ci] if ci else None}
-        res["pbo"] = lab.pbo_cscv(full, dates, MIN_ACTIVE)
+        res["pbo"] = pbo
         if res["pbo"]:
             res["pbo"]["metric"] = "한 줄 평균 (워크포워드와 같은 기준)"
         res["dsr"], res["haircut"] = lab.deflated_sharpe(act, dates, names), lab.haircut(act, dates, names)
@@ -543,6 +544,16 @@ def verdict(res, en=False):
     return s
 
 
+def verdict_basis(res, en=False):
+    """판정을 무엇으로 만들었나. 시험한 수가 검정한 수보다 많으면 그 수로 낸 본페로니 보정도 판정에 들어간다 (check 의 passed_rules)."""
+    t, base = pick(en), METHOD["one" if res["tested"] == 1 else "oos"][en]
+    if res["tries"] > res["tested"]:
+        return t("판정은 %s, Romano-Wolf 두 줄에 시험한 수 %d개의 본페로니 보정을 더해 만들고 나머지는 참고",
+                 "the verdict uses the %s and Romano-Wolf lines plus a Bonferroni check for the %d tries, the rest is for reference") % (base, res["tries"])
+    return t("판정은 %s, Romano-Wolf 두 줄로 만들고 나머지는 참고",
+             "the verdict uses the %s and Romano-Wolf lines, the rest is for reference") % base
+
+
 def report(res, source, en=False):
     t, unit, bench, aside = pick(en), res["unit"], res["bench"], res["set_aside"]
     word = PERIOD[res["period"]]
@@ -574,9 +585,7 @@ def report(res, source, en=False):
         L.append("   %s  %13s  %+8.2f  %13d  %8.3f" % (krx.pad(r["rule"], w), num(r["avg_R_net"], unit), r["sharpe_year"], r["trades"], r["p_holm"]))
     rs = glance_rows(res, en)
     mw = max(krx.text_width(METHOD[r["key"]][en]) for r in rs)
-    base = METHOD["one" if res["tested"] == 1 else "oos"][en]
-    L += ["", t("한눈에 보기 (왼쪽은 방법 이름. 판정은 %s, Romano-Wolf 두 줄로 만들고 나머지는 참고)",
-                "At a glance (method on the left; the verdict uses the %s and Romano-Wolf lines, the rest is for reference)") % base]
+    L += ["", t("한눈에 보기 (왼쪽은 방법 이름. ", "At a glance (method on the left; ") + verdict_basis(res, en) + ")"]
     L += glance.table_lines(rs, lambda r: "   " + krx.pad(METHOD[r["key"]][en], mw) + "  ")
     L += ["", t("판정: ", "Verdict: ") + verdict(res, en), ""]
     L.append(t("비용을 뺀 수익률인지는 파일로 알 수 없습니다. 빼지 않았다면 이 답은 실제보다 좋게 나온 것입니다.",

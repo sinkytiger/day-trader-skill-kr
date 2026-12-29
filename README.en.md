@@ -31,12 +31,16 @@ Or try it in the browser with nothing installed: the button opens a GitHub Codes
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/sinkytiger/day-trader-skill-kr?quickstart=1)
 
 **Or just look at the results.** [sinkytiger.github.io/day-trader-skill-kr](https://sinkytiger.github.io/day-trader-skill-kr/) shows the demo's chart pages
-(synthetic data): the eight steps, the one-card view, and the lab with a forward test; the English version is at [/en/](https://sinkytiger.github.io/day-trader-skill-kr/en/). GitHub Actions
+(synthetic data): the eight steps, the one-card view, the lab with a forward test, and the CSV check below; the English version is at [/en/](https://sinkytiger.github.io/day-trader-skill-kr/en/). GitHub Actions
 rebuilds them on every push to main.
 
 **Check your own backtest.** If you tried several rules and kept the best one, this asks whether luck alone could have produced
 it. One CSV is enough: dates in the first column, then one column of daily returns after costs for each rule. Any market works,
 no keys are needed, and the script does not use the network.
+
+Nothing to install: open **[Test your CSV](https://sinkytiger.github.io/day-trader-skill-kr/en/csv.html)** and pick the file. The same Python code runs inside your
+browser and the file does not leave your device (the first run downloads the Pyodide runtime, about 6 MB, from cdn.jsdelivr.net).
+Or use the command:
 
 ```bash
 python trader-kr-lab/csvcheck.py yourfile.csv --en
