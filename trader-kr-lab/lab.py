@@ -297,10 +297,10 @@ def pbo_cscv(trades, dates, min_trades=1, max_blocks=PBO_MAX_BLOCKS):
     places = 12 - int(math.floor(math.log10(big))) if big else 0
 
     def avg(blocks, n):
-        """평균과 건수. 합의 끝자리 오차를 떼어, 같은 평균은 동점으로 0 은 0 으로 센다. 떼지 않으면 파이썬 버전마다 답이 다르다
+        """평균과 건수. 끝자리 오차를 떼어, 같은 평균은 동점으로 0 은 0 으로 센다. 떼지 않으면 파이썬 버전마다 답이 다르다
         (3.12 부터 sum() 이 소수를 더 정확히 더한다)."""
         k = sum(count[b][n] for b in blocks)
-        return (round(math.fsum(total[b][n] for b in blocks), places) / k if k else None), sum(live[b][n] for b in blocks)
+        return (round(math.fsum(total[b][n] for b in blocks) / k, places) if k else None), sum(live[b][n] for b in blocks)
 
     combos = lossy = overfit = no_pick = no_trades = 0
     hist = [0] * 10

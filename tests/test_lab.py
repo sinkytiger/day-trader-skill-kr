@@ -341,6 +341,16 @@ class Overfitting(unittest.TestCase):
             self.assertEqual((pb["blocks"], pb["counted"]), (10, combos))
             self.assertEqual((pb["pbo"], pb["loss_share"]), (round(overfit / combos, 4), round(lossy / combos, 4)), unit)
 
+    def test_ties_with_different_trade_counts(self):
+        """하루 3건인 규칙과 1건인 규칙의 거래당 평균이 같으면 동점이다 (0.3 / 3 은 소수로 0.1 이 아니다)."""
+        d = self.days(16)
+        for r in (1.0, 0.1, 0.7, 1e-7):
+            thrice = [{"date": x, "R_net": r} for x in d for _ in range(3)]
+            once = [{"date": x, "R_net": r} for x in d]
+            for trades in ([thrice, once], [once, thrice]):
+                pb = lab.pbo_cscv(trades, d)
+                self.assertEqual((pb["pbo"], pb["loss_share"], pb["rank_hist"][4]), (1.0, 0.0, 6), r)   # 늘 동점: w = 0.5
+
     def test_min_trades_and_skips(self):
         d = self.days(16)
         trades = self.rules(d, lambda i: 1.0, lambda i: 0.0)
