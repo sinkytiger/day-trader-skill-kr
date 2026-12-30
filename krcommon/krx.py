@@ -46,7 +46,7 @@ TOP_TICK = 1000
 LIMIT_PCT = Decimal("0.30")
 
 DEFAULT_COMMISSION = 0.00015   # 토스증권 문서의 예시 값. 본인 계좌 수수료율로 바꾼다.
-DEFAULT_SELL_TAX = 0.002       # 2026년 매도분, 코스피·코스닥 공통 0.20%
+DEFAULT_SELL_TAX = 0.002       # 2026-01-01 매도분부터, 코스피·코스닥 공통 0.20%
 
 # 하루 단타 규칙의 기본값. trader-kr/config.json 에서 바꾼다.
 CONFIG_DEFAULTS = {
