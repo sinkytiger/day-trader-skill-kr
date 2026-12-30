@@ -16,6 +16,18 @@ PLAN = {"symbol": "SYN001", "side": "buy", "date": "2026-10-28", "setup": "orb",
         "opening_range": {"high": 30300, "low": 29900, "minutes": 15}, "stop_rule": "or_mid",
         "commission_rate": 0.00015, "sell_tax_rate": 0.002}
 NOW = datetime.datetime(2026, 10, 28, 10, 16)
+FOLDERS = []
+
+
+def setUpModule():
+    """빈 폴더에서 돈다: 쓰는 사람의 trader-kr/cache/calendar.json 을 읽지 않게."""
+    FOLDERS[:] = [os.getcwd(), tempfile.mkdtemp()]
+    os.chdir(FOLDERS[1])
+
+
+def tearDownModule():
+    os.chdir(FOLDERS[0])
+    shutil.rmtree(FOLDERS[1], ignore_errors=True)
 
 
 class Run(unittest.TestCase):

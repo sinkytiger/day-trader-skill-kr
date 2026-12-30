@@ -1265,10 +1265,16 @@ class PlantedEdge(unittest.TestCase):
         self.assertTrue(1 <= lab.spare_cores() <= 4)
 
     def test_command_wants_every_group_once(self):
-        for extra, need in (([], 12), (["--stop-pct", "5"], 20)):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        config = os.path.join(tmp, "config.json")                            # 쓰는 사람의 trader-kr/config.json 은 읽지 않는다
+        for cfg, extra, need in (({}, [], 12), ({}, ["--stop-pct", "5"], 20), ({"stop_rule": "pct:5"}, [], 20)):
+            with open(config, "w", encoding="utf-8") as fh:
+                json.dump(cfg, fh)
             err = io.StringIO()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
-                code = lab.main(["run", "--symbols", "SYN001", "--offline", "no-such-folder", "--planted", str(need - 1)] + extra)
+                code = lab.main(["run", "--symbols", "SYN001", "--offline", "no-such-folder", "--config", config,
+                                 "--planted", str(need - 1)] + extra)
             self.assertEqual(code, 1)                                        # 자료를 읽기 전에 멈춘다
             self.assertIn("--planted 는 %d 이상입니다" % need, err.getvalue())
         groups = {}
