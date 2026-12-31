@@ -495,6 +495,8 @@ tests/                  unittest, 가짜 토스증권 서버
 docs/                   demo.ko.gif, demo.en.gif, today-card.*.png (데모 출력 그림), make_demo_gif.py (그림 만들기, Pillow 필요),
                         report.ko.png, report.en.png (데모 그림 화면), social-preview.png (링크 미리보기)
 .github/workflows/      tests.yml (시험과 데모, 키 없음), pages.yml (데모 그림 화면과 CSV 검정 쪽을 GitHub Pages 에, 합성 자료만)
+CHANGELOG.md            판마다 바뀐 것, 숫자가 달라진 판, 쓰던 사람이 할 일
+VERSIONING.md           버전 약속 초안: 1.x 동안 유지할 설정, 명령, 기록 파일
 THIRD_PARTY_NOTICES.md  다른 저장소에서 옮기거나 참고한 것 (원본, 라이선스, 바꾼 것)
 LICENSES/               Apache-2.0.txt (논지 추적이 옮긴 원본의 라이선스 전문)
 ```

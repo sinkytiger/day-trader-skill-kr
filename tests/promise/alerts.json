@@ -1,0 +1,13 @@
+{
+  "rules": [
+    {
+      "id": "time-1510",
+      "type": "time",
+      "at": "15:10",
+      "label": "정리 준비",
+      "before_close": false,
+      "date": null,
+      "symbol": null
+    }
+  ]
+}

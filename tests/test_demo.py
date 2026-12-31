@@ -60,6 +60,8 @@ class Demo(unittest.TestCase):
         with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
             cells = [[c.strip().replace("\\~", "~") for c in x.split("|")[1:5]] for x in fh if x.startswith("| ")]
         rows = glance.rows(demo.read(self.dir, "lab.json"))
+        with open(os.path.join(ROOT, "tests", "promise", "names.json"), encoding="utf-8") as fh:
+            self.assertEqual(sorted(demo.read(self.dir, "lab.json")), json.load(fh)["lab.json"])   # 버전 약속: 더하기만 한다
         self.assertEqual(len(rows), 10)
         for r in rows:
             self.assertIn(["%d" % r["no"], r["q"], r["a"], r["n"]], cells)

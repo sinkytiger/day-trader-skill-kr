@@ -1,0 +1,27 @@
+{
+  "name": "demo",
+  "rule": "ORB15 중간손절 1R 비용필터",
+  "variant": {
+    "or_minutes": 15,
+    "stop": "or_mid",
+    "target_r": 1.0,
+    "vol_x": null,
+    "cost_filter": true
+  },
+  "symbols": [
+    "SYN001",
+    "SYN002"
+  ],
+  "cost": {
+    "commission_rate": 0.00015,
+    "sell_tax_rate": 0.002,
+    "slip_ticks": 1,
+    "max_cost_to_risk": 0.3
+  },
+  "locked_at": "2026-09-08 16:00",
+  "after": "2026-09-08",
+  "first_session": "2026-09-09",
+  "judge_trades": 30,
+  "engine": "aea7512f493d52e9",
+  "hash": "984e75d3bd948dc70eee067bce7aa42ac676ddeee7845e9e0b909fc6d24b4079"
+}

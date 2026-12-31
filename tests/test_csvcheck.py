@@ -202,6 +202,19 @@ class Answers(Files):
             if name.endswith("SKILL.md"):
                 self.assertEqual(shown[0], real)
 
+    def test_result_names_are_the_promised_ones(self):
+        """버전 약속 (VERSIONING.md): --json 의 맨 위 이름은 더하기만 한다. 더했으면 names.json 에도 적는다."""
+        up = [[x + 0.002 for x in r] for r in noise(60, 2, seed=3)]
+        two, one = self.put(self.table("date,a,b", up)), self.put(self.table("date,a", [r[:1] for r in up]), "one.csv")
+        seen = set()
+        for argv in ([EXAMPLE], [two, "--tried", "50"], [one]):              # 조건이 맞아야 나오는 이름 (tried_cut, one) 까지
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(C.main(argv + ["--json"]), 0)
+            seen |= set(json.loads(out.getvalue()))
+        with open(os.path.join(ROOT, "tests", "promise", "names.json"), encoding="utf-8") as fh:
+            self.assertEqual(sorted(seen), json.load(fh)["csvcheck --json"])
+
     def test_year_scale_changes_only_yearly_numbers(self):
         doc = C.load(EXAMPLE)
         for k in ("cols", "names", "on"):

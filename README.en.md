@@ -294,7 +294,9 @@ the tests and the demo on Linux, Windows and macOS with Python 3.12, and on Linu
 - **Taxes.** Gains on Korean listed stocks are usually untaxed for non-major shareholders, but the transaction tax is
   paid on every sale. Not tax advice.
 
-The [Korean README](README.md) has the full setup steps, every changed rule and the file list.
+The [Korean README](README.md) has the full setup steps, every changed rule and the file list. What changed in each
+version is in [CHANGELOG.md](CHANGELOG.md), and [VERSIONING.md](VERSIONING.md) is a draft of what will stay the same
+through every 1.x release (both in Korean, with a short English note).
 
 ## License
 

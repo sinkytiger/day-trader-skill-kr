@@ -1,0 +1,6 @@
+{
+  "cash": 3000000,
+  "positions": [
+    {"symbol": "000000", "qty": 10, "avg_price": 30000}
+  ]
+}

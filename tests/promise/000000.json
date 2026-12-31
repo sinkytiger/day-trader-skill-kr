@@ -1,0 +1,25 @@
+{
+  "symbol": "000000",
+  "name": "합성회사",
+  "position": "매수",
+  "created": "2026-10-28",
+  "statement": "합성 예시 논지",
+  "pillars": [
+    {
+      "id": "P1",
+      "text": "매출이 는다"
+    }
+  ],
+  "risks": [
+    {
+      "id": "R1",
+      "text": "원가가 오른다"
+    }
+  ],
+  "catalysts": [],
+  "target": "",
+  "exit": "",
+  "log": [],
+  "checks": [],
+  "source": "anthropics/financial-services thesis-tracker (Apache-2.0) 를 옮김. THIRD_PARTY_NOTICES.md"
+}
